@@ -6,14 +6,16 @@ A small desktop-first web app for telemarketing and business development campaig
 
 - Campaign overview with goals, target market, script, key questions, qualification criteria, and SQL handoff instructions.
 - One-contact-at-a-time calling console with account details, contact details, call history, notes, follow-up task entry, SQL creation, and quick result buttons.
-- Team dashboard with calls completed, connects, voicemails, skips, SQLs, open follow-ups, and a points leaderboard.
+- All-campaign caller leaderboard plus a campaign-level team dashboard with calls, connects, SQLs, follow-ups, and points.
+- Training centre covering the calling workflow, KPI formulas, points scoring, SQL quality, and campaign features.
+- Secure caller sign-in through the hosted ChatGPT identity flow, with caller attribution and sign-out.
 - Contact database with search and status filtering.
 - Sample users, campaign, accounts, contacts, call logs, follow-ups, and SQLs.
 - Placeholder modules for future Salesforce, VoIP, and AI summary integrations.
 
 ## Recommended stack
 
-This app uses the Sites React starter. For a beginner, React is a practical choice here because the interface is interactive but still easy to keep in a few readable files. The first version uses in-browser state and sample data, so there is no database server or login system to understand yet.
+This app uses the Sites React starter. The current prototype uses in-browser state and sample data. Authentication is provided by the Sites hosting layer; persistent shared campaign data is still a future integration.
 
 ## Data model
 
@@ -53,6 +55,6 @@ pnpm build
 - Live Salesforce integration
 - Live RingCentral or VoIP integration
 - Real AI calls
-- Authentication and permissions
+- Direct Microsoft Entra ID or Google Workspace tenant integration
 - Persistent production database
 - Advanced campaign administration
