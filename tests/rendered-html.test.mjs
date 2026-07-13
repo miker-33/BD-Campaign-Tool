@@ -13,30 +13,20 @@ async function fetchApp(path = "/", init = {}) {
   );
 }
 
-async function startDemoSession() {
-  const entry = await fetchApp("/demo");
-  assert.equal(entry.status, 307);
-  assert.equal(new URL(entry.headers.get("location")).pathname, "/demo/session");
-
-  const session = await fetchApp("/demo/session");
-  assert.equal(session.status, 303);
-  assert.equal(new URL(session.headers.get("location")).pathname, "/demo");
-  const setCookie = session.headers.get("set-cookie");
-  assert.match(setCookie, /bd_demo_session=/);
-  assert.match(setCookie, /HttpOnly/i);
-  return setCookie.split(";", 1)[0];
-}
-
 test("/demo is publicly accessible as the predefined demo administrator", async () => {
-  const cookie = await startDemoSession();
-  const response = await fetchApp("/demo", { headers: { accept: "text/html", cookie } });
+  const response = await fetchApp("/demo", { headers: { accept: "text/html" } });
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("location"), null);
   const html = await response.text();
   assert.match(html, /DEMO MODE/);
   assert.match(html, /Sample data only/);
   assert.match(html, /Demo Admin/);
   assert.match(html, /demo@example.com/);
   assert.match(html, /Exit Demo/);
+
+  const refreshed = await fetchApp("/demo", { headers: { accept: "text/html" } });
+  assert.equal(refreshed.status, 200);
+  assert.equal(refreshed.headers.get("location"), null);
 });
 
 test("production pages still require ChatGPT authentication", async () => {
@@ -57,8 +47,7 @@ test("production pages still require ChatGPT authentication", async () => {
 });
 
 test("demo users only receive demo fixture records", async () => {
-  const cookie = await startDemoSession();
-  const response = await fetchApp("/demo", { headers: { accept: "text/html", cookie } });
+  const response = await fetchApp("/demo", { headers: { accept: "text/html" } });
   const html = await response.text();
   assert.match(html, /Prairie Fleet Renewal/);
   assert.match(html, /Red River Aggregates/);
@@ -75,8 +64,7 @@ test("demo users only receive demo fixture records", async () => {
 });
 
 test("external actions are disabled or simulated in demo mode", async () => {
-  const cookie = await startDemoSession();
-  const response = await fetchApp("/demo", { headers: { accept: "text/html", cookie } });
+  const response = await fetchApp("/demo", { headers: { accept: "text/html" } });
   const html = await response.text();
   assert.match(html, /Real calls, email, notifications, deletion and external sync are disabled/);
   assert.doesNotMatch(html, /href="tel:/);
@@ -88,6 +76,9 @@ test("external actions are disabled or simulated in demo mode", async () => {
 });
 
 test("exiting demo clears the isolated session and returns to protected login", async () => {
+  const app = await readFile(new URL("../app/campaign-app.tsx", import.meta.url), "utf8");
+  assert.match(app, /sessionStorage\.removeItem\(DEMO_SESSION_STORAGE_KEY\)/);
+
   const response = await fetchApp("/demo/exit", { method: "POST" });
   assert.equal(response.status, 303);
   assert.equal(new URL(response.headers.get("location")).pathname, "/");
