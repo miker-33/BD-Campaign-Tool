@@ -1,4 +1,4 @@
-import type { Account, CallLog, Contact } from "./sampleData";
+import type { Account, CallLog, Contact } from "./campaignTypes";
 
 export function createTelLink(phone: string) {
   // Future VoIP integration: replace this tel link with a RingCentral click-to-call API action.
@@ -20,5 +20,5 @@ export function buildContactSummary(
     ? ` Last touch was ${history[0].result.toLowerCase()} with note: "${history[0].note || "No note"}."`
     : " No previous touch is logged for this contact.";
 
-  return `${contact.name} is the ${contact.title} at ${account.name}, a ${account.market.toLowerCase()} account. Account notes suggest a practical operations conversation around uptime, replacement timing, and service responsiveness.${lastTouch}`;
+  return `${contact.firstName} ${contact.lastName} is the ${contact.title} at ${account.name}, a ${account.industry.toLowerCase()} account. Account notes suggest a practical operations conversation around uptime, replacement timing, and service responsiveness.${lastTouch}`;
 }

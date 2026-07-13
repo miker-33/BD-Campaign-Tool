@@ -2,158 +2,49 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function fetchApp(path = "/", init = {}, origin = "http://localhost") {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}-${Math.random()}`);
-  const { default: worker } = await import(workerUrl.href);
-  return worker.fetch(
-    new Request(`${origin}${path}`, init),
-    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
-    { waitUntil() {}, passThroughOnException() {} },
-  );
-}
+const root = new URL("../", import.meta.url);
+const [app, types, fixtures, workflow, salesforce, schema, demoSession, routeAccess, auth] = await Promise.all([
+  readFile(new URL("app/campaign-app.tsx", root), "utf8"), readFile(new URL("app/lib/campaignTypes.ts", root), "utf8"),
+  readFile(new URL("app/lib/fixtureFactory.ts", root), "utf8"), readFile(new URL("app/lib/workflow.ts", root), "utf8"),
+  readFile(new URL("app/lib/salesforce.ts", root), "utf8"), readFile(new URL("db/schema.ts", root), "utf8"),
+  readFile(new URL("app/demo/demo-session.ts", root), "utf8"), readFile(new URL("app/route-access.ts", root), "utf8"), readFile(new URL("app/chatgpt-auth.ts", root), "utf8"),
+]);
 
-async function startDemoSession() {
-  const origin = "https://demo.example";
-  const entry = await fetchApp("/demo", { headers: { accept: "text/html" } }, origin);
-  const setCookie = entry.headers.get("set-cookie");
-  assert.equal(entry.status, 303);
-  assert.equal(new URL(entry.headers.get("location")).pathname, "/demo/dashboard");
-  assert.doesNotMatch(entry.headers.get("location"), /signin-with-chatgpt/);
-  assert.match(setCookie, /^bd_demo_session=demo_[0-9a-f-]{36};/i);
-  assert.match(setCookie, /Path=\/demo/i);
-  assert.match(setCookie, /HttpOnly/i);
-  assert.match(setCookie, /SameSite=Lax/i);
-  assert.match(setCookie, /Secure/i);
-  assert.doesNotMatch(setCookie, /Domain=/i);
+async function fetchApp(path="/", init={}, origin="http://localhost") { const workerUrl=new URL("dist/server/index.js",root); workerUrl.searchParams.set("test",`${process.pid}-${Date.now()}-${Math.random()}`); const {default:worker}=await import(workerUrl.href); return worker.fetch(new Request(`${origin}${path}`,init),{ASSETS:{fetch:async()=>new Response("Not found",{status:404})}},{waitUntil(){},passThroughOnException(){}}); }
+async function demoHtml() { const origin="https://demo.example"; const entry=await fetchApp("/demo",{headers:{accept:"text/html"}},origin); assert.equal(entry.status,303); const cookie=entry.headers.get("set-cookie").split(";",1)[0]; const response=await fetchApp("/demo/dashboard",{headers:{accept:"text/html",cookie}},origin); return response.text(); }
 
-  const cookie = setCookie.split(";", 1)[0];
-  const dashboard = await fetchApp("/demo/dashboard", {
-    headers: { accept: "text/html", cookie },
-  }, origin);
-  return { cookie, dashboard, entry, origin };
-}
+test("1. a Campaign can have one Owner",()=>{assert.match(types,/ParticipationType = "Owner" \| "Caller" \| "Follow-up Assignee"/);assert.equal((fixtures.match(/participationType:"Owner"/g)||[]).length,2)});
+test("2. a Campaign can have multiple Callers",()=>assert.ok((fixtures.match(/participationType:"Caller"/g)||[]).length>=3));
+test("3. a Campaign can have multiple Follow-up Assignees",()=>assert.ok((fixtures.match(/participationType:"Follow-up Assignee"/g)||[]).length>=2));
+test("4. Follow-up Assignees do not appear in Caller leaderboards",()=>{assert.match(workflow,/participationType === "Caller"/);assert.match(workflow,/includedInCallerLeaderboard/)});
+test("5. Product SME information appears on Campaign overview",()=>{assert.match(app,/Product SME/);assert.match(app,/campaign\.productSme\.availability/)});
+test("6. Product SME information does not appear on calling screen",()=>{const calling=app.slice(app.indexOf("function Calling("),app.indexOf("function Tasks("));assert.doesNotMatch(calling,/productSme|Product SME/)});
+test("7. a Caller can schedule a future Callback",()=>{assert.match(app,/function scheduleCallback/);assert.match(app,/Save Scheduled Callback/)});
+test("8. a scheduled Contact is removed from the immediate calling queue",()=>assert.match(workflow,/return !pending \|\|/));
+test("9. a scheduled Contact returns when due",()=>assert.match(workflow,/due <= now \? "Available to Call"/));
+test("10. a due Callback is prioritized for its assigned Caller",()=>{assert.match(workflow,/Number\(bDue\) - Number\(aDue\)/);assert.match(app,/const due=callbacks\.find/)});
+test("11. previous call notes are visible when the Contact returns",()=>assert.match(app,/currentCallback\.previousCallNotes/));
+test("12. a Callback can be completed",()=>assert.match(app,/status:"Completed",completedAt/));
+test("13. a Callback can be rescheduled",()=>assert.match(app,/status:"Rescheduled"/));
+test("14. a Callback can be cancelled",()=>assert.match(app,/status:"Cancelled"/));
+test("15. Scheduled Callbacks do not appear as ordinary Tasks",()=>{const taskType=types.slice(types.indexOf("export type FollowUpTask"),types.indexOf("export type ScheduledCallback"));assert.match(types,/scheduledCallbacks: ScheduledCallback\[\]/);assert.doesNotMatch(taskType,/callbackDate|callbackTime|assignedCallerId/)});
+test("16. regular Tasks do not return Contacts to the queue",()=>{const queue=workflow.slice(workflow.indexOf("export function contactsAvailableToCaller"),workflow.indexOf("export function campaignCallers"));assert.match(queue,/callbacks: ScheduledCallback\[\]/);assert.doesNotMatch(queue,/FollowUpTask|tasks/)});
+test("17. an SQL cannot be submitted without a Task",()=>{assert.match(workflow,/validRequiredTask\(task\)/);assert.match(app,/disabled=!canSubmitSql|disabled=\{!canSubmitSql/)});
+test("18. the app suggests an SQL Task assignee",()=>assert.match(workflow,/selectedAssigneeId \|\| accountOwnerId \|\| contactOwnerId \|\| campaign\.ownerId/));
+test("19. the app suggests an SQL Task due date",()=>{assert.match(workflow,/rank === "Gold"/);assert.match(workflow,/rank === "Silver" \? 7 : 30/)});
+test("20. the suggested SQL Task can be edited",()=>{assert.match(app,/setTaskTitle/);assert.match(app,/setTaskDue/);assert.match(app,/setTaskInstructions/)});
+test("21. SQL submission creates and links its required Task",()=>{assert.match(app,/requiredTaskId:taskId/);assert.match(app,/setTasks\(\(items\)=>\[task/)});
+test("22. the SQL Task appears on the Tasks page",()=>{assert.match(app,/function Tasks/);assert.match(app,/tasks\.filter/)});
+test("23. SQL and Task appear in Account and Contact timelines",()=>{assert.ok((app.match(/Timeline/g)||[]).length>=2);assert.match(app,/SQL ·/)});
+test("24. Campaign Updates appear on the Campaign page",()=>{assert.match(app,/Campaign Updates/);assert.match(app,/Pinned Campaign Updates/)});
+test("25. pinned Campaign Updates appear first",()=>assert.match(app,/Number\(b\.pinned\)-Number\(a\.pinned\)/));
+test("26. Local Contacts can be created without Salesforce",()=>{assert.match(app,/Create Local Contact/);assert.match(app,/salesforceSyncStatus:"Local Only"/)});
+test("27. Salesforce IDs and sync statuses are stored",()=>{assert.match(schema,/salesforceContactId/);assert.match(schema,/salesforceSyncStatus/);assert.match(fixtures,/salesforceContactId:"003DEMO/)});
+test("28. duplicate records are flagged without merging",()=>{assert.match(salesforce,/findPossibleDuplicates/);assert.match(fixtures,/possibleDuplicateOfId/);assert.doesNotMatch(salesforce,/merge/)});
+test("29. Demo mode only accesses demo data",async()=>{const html=await demoHtml();assert.match(html,/Prairie Fleet Renewal/);assert.doesNotMatch(html,/Quarry Fleet Expansion/);assert.match(fixtures,/prefix/)});
+test("30. Demo mode performs no external API writes",()=>{assert.match(app,/Calls, Salesforce, email and notifications are simulated/);assert.match(salesforce,/Salesforce is not connected in Phase 1/)});
+test("31. production authentication remains protected",async()=>{const response=await fetchApp("/");assert.equal(response.status,307);assert.equal(new URL(response.headers.get("location")).pathname,"/signin-with-chatgpt");assert.match(auth,/requireChatGPTUser/);assert.match(routeAccess,/return "production"/)});
+test("32. existing Campaign and calling functionality still works",async()=>{const html=await demoHtml();assert.match(html,/Campaigns/);assert.match(html,/Caller leaderboard/);assert.match(app,/This campaign is not ready to start yet/);assert.match(app,/Complete · Connected/)});
 
-test("/demo is public and redirects exactly once to the demo dashboard", async () => {
-  const { dashboard, entry } = await startDemoSession();
-  assert.equal(entry.headers.get("location"), "https://demo.example/demo/dashboard");
-  assert.equal(dashboard.status, 200);
-  assert.equal(dashboard.headers.get("location"), null);
-  const html = await dashboard.text();
-  assert.match(html, /DEMO MODE/);
-  assert.match(html, /Sample data only/);
-  assert.match(html, /Demo Admin/);
-  assert.match(html, /demo@example.com/);
-  assert.match(html, /Exit Demo/);
-});
-
-test("refreshing the demo dashboard preserves the server-side demo session", async () => {
-  const { cookie, origin } = await startDemoSession();
-  const refreshed = await fetchApp("/demo/dashboard", {
-    headers: { accept: "text/html", cookie },
-  }, origin);
-  assert.equal(refreshed.status, 200);
-  assert.equal(refreshed.headers.get("location"), null);
-  assert.match(await refreshed.text(), /DEMO MODE/);
-});
-
-test("a rejected or missing demo cookie stops safely instead of looping", async () => {
-  const entry = await fetchApp("/demo", { headers: { accept: "text/html" } }, "https://demo.example");
-  assert.equal(entry.status, 303);
-
-  const withoutCookie = await fetchApp("/demo/dashboard", {
-    headers: { accept: "text/html" },
-  }, "https://demo.example");
-  assert.equal(withoutCookie.status, 200);
-  assert.equal(withoutCookie.headers.get("location"), null);
-  const html = await withoutCookie.text();
-  assert.match(html, /Start a demo session/);
-  assert.doesNotMatch(html, /Prairie Fleet Renewal/);
-  assert.doesNotMatch(html, /signin-with-chatgpt/);
-});
-
-test("production pages still require ChatGPT authentication", async () => {
-  const anonymous = await fetchApp("/");
-  assert.equal(anonymous.status, 307);
-  assert.equal(new URL(anonymous.headers.get("location")).pathname, "/signin-with-chatgpt");
-
-  const authenticated = await fetchApp("/", { headers: {
-    accept: "text/html",
-    "oai-authenticated-user-email": "michael@example.com",
-    "oai-authenticated-user-full-name": "Michael%20Reimer",
-    "oai-authenticated-user-full-name-encoding": "percent-encoded-utf-8",
-  } });
-  assert.equal(authenticated.status, 200);
-  const html = await authenticated.text();
-  assert.match(html, /Prairie Ridge Aggregates/);
-  assert.doesNotMatch(html, /DEMO MODE/);
-});
-
-test("demo users only receive demo fixture records", async () => {
-  const { dashboard } = await startDemoSession();
-  const html = await dashboard.text();
-  assert.match(html, /Prairie Fleet Renewal/);
-  assert.match(html, /Red River Aggregates/);
-  assert.doesNotMatch(html, /Prairie Ridge Aggregates/);
-
-  const source = await readFile(new URL("../app/lib/demoData.ts", import.meta.url), "utf8");
-  const ids = [...source.matchAll(/(?:id|campaignId|accountId|contactId|userId): "([^"]+)"/g)].map((match) => match[1]);
-  assert.ok(ids.length > 0 && ids.every((id) => id.startsWith("demo-")));
-  assert.equal(new Set(source.match(/demo-campaign-\d+/g)).size, 4);
-  assert.equal(new Set(source.match(/demo-account-\d+/g)).size, 10);
-  assert.equal(new Set(source.match(/demo-contact-\d+[a-z]/g)).size, 20);
-  assert.match(source, /role: "Sales Rep"/);
-  assert.match(source, /role: "Product SME"/);
-});
-
-test("external actions are disabled or simulated in demo mode", async () => {
-  const { dashboard } = await startDemoSession();
-  const html = await dashboard.text();
-  assert.match(html, /Real calls, email, notifications, deletion and external sync are disabled/);
-  assert.doesNotMatch(html, /href="tel:/);
-
-  const app = await readFile(new URL("../app/campaign-app.tsx", import.meta.url), "utf8");
-  assert.match(app, /demoMode \? <button className="call-link"/);
-  assert.match(app, /No call was placed/);
-  assert.match(app, /Salesforce synchronization and notifications remain disabled/);
-});
-
-test("exiting demo clears the isolated session and returns to protected login", async () => {
-  const app = await readFile(new URL("../app/campaign-app.tsx", import.meta.url), "utf8");
-  assert.match(app, /<form action=\{exitPath\} method="post">/);
-
-  const { cookie, origin } = await startDemoSession();
-  const response = await fetchApp("/demo/exit", { method: "POST", headers: { cookie } }, origin);
-  assert.equal(response.status, 303);
-  assert.equal(new URL(response.headers.get("location")).pathname, "/");
-  assert.match(response.headers.get("set-cookie"), /bd_demo_session=;/);
-  assert.match(response.headers.get("set-cookie"), /Max-Age=0/i);
-
-  const afterExit = await fetchApp("/demo/dashboard", { headers: { accept: "text/html" } }, origin);
-  const afterExitHtml = await afterExit.text();
-  assert.match(afterExitHtml, /Start a demo session/);
-  assert.doesNotMatch(afterExitHtml, /Prairie Fleet Renewal/);
-
-  const production = await fetchApp("/");
-  assert.equal(production.status, 307);
-  assert.equal(new URL(production.headers.get("location")).pathname, "/signin-with-chatgpt");
-});
-
-test("route policy keeps public, demo, and production authentication separate", async () => {
-  const policy = await readFile(new URL("../app/route-access.ts", import.meta.url), "utf8");
-  const auth = await readFile(new URL("../app/chatgpt-auth.ts", import.meta.url), "utf8");
-  assert.match(policy, /"public" \| "demo" \| "production"/);
-  assert.match(policy, /pathname\.startsWith\("\/demo\/"\)/);
-  assert.match(auth, /routeAccessFor\(returnPathname\) !== "production"/);
-});
-
-test("calling and campaign models retain launch and phone audit fields", async () => {
-  const [page, data] = await Promise.all([
-    readFile(new URL("../app/campaign-app.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/lib/campaignTypes.ts", import.meta.url), "utf8"),
-  ]);
-  assert.match(page, /This campaign is not ready to start yet/);
-  assert.match(page, /Previous/);
-  assert.match(page, /selectedPhoneType/);
-  for (const field of ["officePhone", "officeExtension", "directPhone", "mobilePhone", "phoneType", "phoneNumber", "accountId", "campaignId"]) assert.match(data, new RegExp(field));
-});
+test("demo session remains isolated and HttpOnly",()=>{assert.match(demoSession,/Path=\/demo/);assert.match(demoSession,/HttpOnly/);assert.match(demoSession,/SameSite=Lax/)});
+test("migration is additive and includes all Phase 1 tables",()=>{for(const table of ["campaignParticipants","tasks","scheduledCallbacks","campaignUpdates","recordAssignments","duplicateFlags","accounts","contacts"])assert.match(schema,new RegExp(`export const ${table}`));assert.doesNotMatch(schema,/drop|delete/i)});

@@ -13,7 +13,7 @@ export default async function Home() {
     id: `signed-in-${authenticatedUser.email.toLowerCase()}`,
     name: authenticatedUser.displayName,
     email: authenticatedUser.email,
-    role: "BDR" as const,
+    role: "User" as const,
   };
 
   return <CampaignApp currentUser={currentUser} initialData={productionData} signOutPath={chatGPTSignOutPath("/")} />;
