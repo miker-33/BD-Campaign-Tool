@@ -20,7 +20,6 @@ import {
   type User,
 } from "./lib/sampleData";
 import { createTelLink } from "./lib/integrations";
-import type { ChatGPTUser } from "./chatgpt-auth";
 
 type View = "campaigns" | "training" | "overview" | "calling" | "dashboard" | "database";
 type LeaderboardEntry = User & { calls: number; connects: number; sqls: number; points: number };
@@ -55,10 +54,9 @@ function buildLeaderboard(callLogs: CallLog[], sqls: SalesQualifiedLead[], calle
   }).sort((a, b) => b.points - a.points || b.sqls - a.sqls || b.calls - a.calls);
 }
 
-export default function CampaignApp({ authenticatedUser, signOutPath }: { authenticatedUser: ChatGPTUser; signOutPath: string }) {
-  const matchedUser = users.find((user) => user.name.toLowerCase() === authenticatedUser.displayName.toLowerCase());
-  const currentUser: User = matchedUser ?? { id: `signed-in-${authenticatedUser.email.toLowerCase()}`, name: authenticatedUser.displayName, role: "BDR" };
-  const callers = matchedUser ? users : [currentUser, ...users];
+export default function CampaignApp() {
+  const currentUser = users[0];
+  const callers = users;
   const [campaigns, setCampaigns] = useState(initialCampaigns);
   const [selectedCampaignId, setSelectedCampaignId] = useState(initialCampaigns[0].id);
   const [view, setView] = useState<View>("campaigns");
@@ -87,8 +85,8 @@ export default function CampaignApp({ authenticatedUser, signOutPath }: { authen
     const campaignLogs = callLogs.filter((log) => log.campaignId === campaign.id);
     const callsByUser = buildLeaderboard(callLogs, sqls, callers, campaign.id);
     return { completed: campaignLogs.filter((log) => log.result !== "Skipped").length, connects: campaignLogs.filter((log) => log.result === "Connected").length, voicemails: campaignLogs.filter((log) => log.result === "Voicemail").length, sqlCount: sqls.filter((sql) => sql.campaignId === campaign.id).length, callsByUser };
-  }, [callLogs, sqls, campaign.id, authenticatedUser.email]);
-  const overallLeaderboard = useMemo(() => buildLeaderboard(callLogs, sqls, callers), [callLogs, sqls, authenticatedUser.email]);
+  }, [callLogs, sqls, campaign.id]);
+  const overallLeaderboard = useMemo(() => buildLeaderboard(callLogs, sqls, callers), [callLogs, sqls]);
 
   function openCampaign(next: Campaign) {
     setSelectedCampaignId(next.id);
@@ -162,7 +160,7 @@ export default function CampaignApp({ authenticatedUser, signOutPath }: { authen
             <button className={view === "database" ? "active" : ""} onClick={() => setView("database")}>Database</button>
           </>}
         </nav>
-        <div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>{currentUser.role === "Admin" ? "Administrator" : "Caller"}</p><a href={signOutPath}>Sign out</a></div></div>
+        <div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>Demo administrator</p><span className="demo-access">No login required</span></div></div>
       </aside>
 
       <section className="workspace">

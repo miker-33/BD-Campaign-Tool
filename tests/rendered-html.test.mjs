@@ -9,19 +9,21 @@ async function render() {
   return worker.fetch(new Request("http://localhost/", { headers: { accept: "text/html" } }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
 }
 
-test("anonymous visitors see the caller sign-in", async () => {
+test("anonymous visitors enter the demo workspace without signing in", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /BD Campaign Tool/);
-  assert.match(html, /Continue with ChatGPT/);
+  assert.match(html, /Campaigns/);
+  assert.match(html, /No login required/);
+  assert.doesNotMatch(html, /Continue with ChatGPT/);
 });
 
-test("authenticated callers see campaigns, leaderboard and training", async () => {
+test("demo visitors see campaigns, leaderboard and training", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
-  const response = await worker.fetch(new Request("http://localhost/", { headers: { accept: "text/html", "oai-authenticated-user-email": "michael@example.com", "oai-authenticated-user-full-name": "Michael%20Reimer", "oai-authenticated-user-full-name-encoding": "percent-encoded-utf-8" } }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
+  const response = await worker.fetch(new Request("http://localhost/", { headers: { accept: "text/html" } }), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /Campaigns/);

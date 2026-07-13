@@ -21,8 +21,7 @@ h3 { margin-bottom:10px; font-size:1rem; }
 .nav-list button.active,.nav-list button:hover { background:#273645; color:#fff; }
 .agent-card { display:flex; align-items:center; gap:11px; padding-top:18px; border-top:1px solid #344453; }
 .agent-card p { margin:3px 0 0; font-size:.85rem; }
-.agent-card a { display:inline-block; margin-top:7px; color:#9ed3cc; font-size:.78rem; text-decoration:none; }
-.agent-card a:hover { color:#fff; text-decoration:underline; }
+.demo-access { display:inline-flex; width:max-content; margin-top:7px; border:1px solid #426374; border-radius:999px; padding:3px 7px; color:#9ed3cc; font-size:.7rem; font-weight:750; }
 .avatar { display:grid; width:38px; height:38px; place-items:center; border-radius:50%; background:var(--primary); }
 .workspace { min-width:0; padding:28px; }
 .screen,.calling-workspace { max-width:1500px; margin:0 auto; }
@@ -112,17 +111,6 @@ tr:last-child td { border-bottom:0; }
 .quality-bar h3 { margin:0; color:#164f4a; }
 .quality-bar>p { max-width:350px; margin:0; color:#45635f; font-size:.84rem; }
 
-.signin-page { display:grid; min-height:100vh; place-items:center; padding:24px; background:radial-gradient(circle at 15% 20%,#e0eeeb 0,transparent 32%),linear-gradient(145deg,#eef2f3,#f8f6f2); }
-.signin-card { width:min(100%,510px); border:1px solid #d3dcdf; border-radius:14px; background:#fff; padding:30px; box-shadow:0 24px 70px rgb(23 33 43 / 14%); }
-.signin-brand { display:flex; align-items:center; gap:12px; padding-bottom:24px; border-bottom:1px solid var(--line); }
-.signin-brand>span { display:grid; width:45px; height:45px; place-items:center; border-radius:9px; background:#17222e; color:#fff; font-weight:900; letter-spacing:.03em; }
-.signin-brand h1 { margin:3px 0 0; font-size:1.15rem; }.signin-brand .eyebrow { margin:0; }
-.signin-copy { padding:28px 0 20px; }.signin-copy h2 { font-size:2rem; }.signin-copy p:not(.eyebrow) { margin:0; color:var(--muted); }
-.signin-button { display:flex; min-height:52px; align-items:center; justify-content:center; gap:9px; border-radius:8px; background:var(--primary); color:#fff; text-decoration:none; font-weight:850; }.signin-button:hover { background:var(--primary-dark); }
-.signin-button span { font-size:1.05rem; }
-.identity-note { margin-top:18px; border-radius:8px; background:#f3f6f7; padding:14px; }.identity-note strong { font-size:.85rem; }.identity-note p { margin:4px 0 0; color:var(--muted); font-size:.78rem; }
-.signin-footer { margin:18px 0 0; color:#7a858e; font-size:.74rem; text-align:center; }
-
 input,select,textarea { width:100%; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); padding:10px 11px; outline:none; }
 textarea { min-height:104px; resize:vertical; }
 input:focus,select:focus,textarea:focus { border-color:var(--primary); box-shadow:0 0 0 3px rgb(23 107 100 / 13%); }
@@ -167,4 +155,4 @@ label { display:grid; gap:7px; font-weight:750; }
 @media(max-width:1200px){.calling-workspace{grid-template-columns:220px 270px minmax(420px,1fr)}.workspace{padding:20px}.phone-grid{grid-template-columns:1fr}}
 @media(max-width:1100px){.step-grid,.feature-grid{grid-template-columns:repeat(2,1fr)}.training-grid{grid-template-columns:1fr}}
 @media(max-width:950px){.app-shell{grid-template-columns:1fr}.sidebar{position:static;height:auto}.calling-workspace{grid-template-columns:1fr}.account-panel,.contact-panel{position:static;max-height:none}.contact-picker{grid-template-columns:repeat(2,1fr)}.metric-strip{grid-template-columns:repeat(2,1fr)}.leaderboard-header,.leaderboard-row{grid-template-columns:50px minmax(180px,1fr) repeat(4,75px);min-width:620px}.leaderboard-table{overflow:auto}}
-@media(max-width:640px){.workspace,.sidebar{padding:16px}.page-heading,.hero-row,.call-header,.training-hero,.quality-bar{display:grid}.overview-grid,.dashboard-grid,.contact-picker,.quick-actions,.call-detail-grid,.step-grid,.feature-grid{grid-template-columns:1fr}.metric-strip{grid-template-columns:1fr}h2{font-size:1.55rem}.signin-card{padding:22px}.signin-copy h2{font-size:1.65rem}}
+@media(max-width:640px){.workspace,.sidebar{padding:16px}.page-heading,.hero-row,.call-header,.training-hero,.quality-bar{display:grid}.overview-grid,.dashboard-grid,.contact-picker,.quick-actions,.call-detail-grid,.step-grid,.feature-grid{grid-template-columns:1fr}.metric-strip{grid-template-columns:1fr}h2{font-size:1.55rem}}
