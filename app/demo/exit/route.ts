@@ -1,10 +1,11 @@
-function exitDemo(request: Request) {
-  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+import { clearDemoSessionCookie } from "../demo-session";
+
+export function exitDemo(request: Request) {
   return new Response(null, {
     status: 303,
     headers: {
       Location: new URL("/", request.url).toString(),
-      "Set-Cookie": `bd_demo_session=; Path=/demo; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+      "Set-Cookie": clearDemoSessionCookie(request.url),
       "Cache-Control": "no-store",
     },
   });

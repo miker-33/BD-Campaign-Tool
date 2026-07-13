@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type {
   Account,
   CallLog,
@@ -21,7 +21,6 @@ type View = "campaigns" | "accounts" | "contacts" | "tasks" | "training" | "over
 type LeaderboardEntry = User & { calls: number; connects: number; sqls: number; points: number };
 const resultPoints: Record<CallResult, number> = { Connected: 4, "Not connected": 1, Voicemail: 2, Skipped: 0 };
 const sqlRankPoints: Record<SqlRank, number> = { Gold: 15, Silver: 10, Bronze: 5 };
-const DEMO_SESSION_STORAGE_KEY = "bd_demo_session";
 
 function phoneOptions(contact: Contact) {
   return [
@@ -69,11 +68,6 @@ export default function CampaignApp({ currentUser, initialData, demoMode = false
   const [note, setNote] = useState("");
   const [taskText, setTaskText] = useState("");
   const [sqlRank, setSqlRank] = useState<SqlRank>("Silver");
-
-  useEffect(() => {
-    if (!demoMode || window.sessionStorage.getItem(DEMO_SESSION_STORAGE_KEY)) return;
-    window.sessionStorage.setItem(DEMO_SESSION_STORAGE_KEY, window.crypto.randomUUID());
-  }, [demoMode]);
 
   const campaign = campaigns.find((item) => item.id === selectedCampaignId) ?? campaigns[0];
   const campaignAccounts = campaign.accountIds.map((id) => accounts.find((account) => account.id === id)).filter(Boolean) as typeof accounts;
@@ -161,14 +155,9 @@ export default function CampaignApp({ currentUser, initialData, demoMode = false
     if (demoMode) setSimulationNotice("SQL saved to isolated demo state. Salesforce synchronization and notifications remain disabled.");
   }
 
-  function exitDemoSession() {
-    window.sessionStorage.removeItem(DEMO_SESSION_STORAGE_KEY);
-    window.location.assign(exitPath);
-  }
-
   return (
     <main className="application-root">
-      {demoMode && <div className="demo-banner" role="status"><div><strong>DEMO MODE — Sample data only</strong><span>Real calls, email, notifications, deletion and external sync are disabled.</span></div><button type="button" onClick={exitDemoSession}>Exit Demo</button></div>}
+      {demoMode && <div className="demo-banner" role="status"><div><strong>DEMO MODE — Sample data only</strong><span>Real calls, email, notifications, deletion and external sync are disabled.</span></div><form action={exitPath} method="post"><button type="submit">Exit Demo</button></form></div>}
       <div className="app-shell">
       <aside className="sidebar" aria-label="Primary navigation">
         <div><p className="eyebrow">Mammoth Equipment</p><h1>BD Campaign Tool</h1><p className="muted">Campaigns, calls and handoffs</p></div>

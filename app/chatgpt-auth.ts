@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { routeAccessFor } from "./route-access";
 
 export type ChatGPTUser = {
   displayName: string;
@@ -38,10 +39,16 @@ export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
 export async function requireChatGPTUser(
   returnTo: string,
 ): Promise<ChatGPTUser> {
+  const safeReturnTo = safeRelativeReturnPath(returnTo);
+  const returnPathname = new URL(safeReturnTo, "https://app.local").pathname;
+  if (routeAccessFor(returnPathname) !== "production") {
+    throw new Error(`ChatGPT authentication cannot guard the ${returnPathname} route.`);
+  }
+
   const user = await getChatGPTUser();
   if (user) return user;
 
-  redirect(chatGPTSignInPath(returnTo));
+  redirect(chatGPTSignInPath(safeReturnTo));
 }
 
 export function chatGPTSignInPath(returnTo: string): string {
