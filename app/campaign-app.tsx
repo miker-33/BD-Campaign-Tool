@@ -1,32 +1,28 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import {
-  accounts,
-  callLogs as initialCallLogs,
-  campaigns as initialCampaigns,
-  contacts,
-  followUpTasks as initialTasks,
-  salesQualifiedLeads as initialSqls,
-  users,
-  type CallLog,
-  type CallResult,
-  type Campaign,
-  type CampaignStatus,
-  type FollowUpTask,
-  type PhoneType,
-  type SalesQualifiedLead,
-  type SqlRank,
-  type User,
-} from "./lib/sampleData";
+import type {
+  Account,
+  CallLog,
+  CallResult,
+  Campaign,
+  CampaignData,
+  CampaignStatus,
+  Contact,
+  FollowUpTask,
+  PhoneType,
+  SalesQualifiedLead,
+  SqlRank,
+  User,
+} from "./lib/campaignTypes";
 import { createTelLink } from "./lib/integrations";
 
-type View = "campaigns" | "training" | "overview" | "calling" | "dashboard" | "database";
+type View = "campaigns" | "accounts" | "contacts" | "tasks" | "training" | "overview" | "calling" | "dashboard";
 type LeaderboardEntry = User & { calls: number; connects: number; sqls: number; points: number };
 const resultPoints: Record<CallResult, number> = { Connected: 4, "Not connected": 1, Voicemail: 2, Skipped: 0 };
 const sqlRankPoints: Record<SqlRank, number> = { Gold: 15, Silver: 10, Bronze: 5 };
 
-function phoneOptions(contact: (typeof contacts)[number]) {
+function phoneOptions(contact: Contact) {
   return [
     contact.officePhone && { type: "Office" as PhoneType, number: contact.officePhone, extension: contact.officeExtension },
     contact.directPhone && { type: "Direct" as PhoneType, number: contact.directPhone },
@@ -54,17 +50,18 @@ function buildLeaderboard(callLogs: CallLog[], sqls: SalesQualifiedLead[], calle
   }).sort((a, b) => b.points - a.points || b.sqls - a.sqls || b.calls - a.calls);
 }
 
-export default function CampaignApp() {
-  const currentUser = users[0];
-  const callers = users;
-  const [campaigns, setCampaigns] = useState(initialCampaigns);
-  const [selectedCampaignId, setSelectedCampaignId] = useState(initialCampaigns[0].id);
+export default function CampaignApp({ currentUser, initialData, demoMode = false, exitPath = "/demo/exit", signOutPath }: { currentUser: User; initialData: CampaignData; demoMode?: boolean; exitPath?: string; signOutPath?: string }) {
+  const { accounts, contacts, users } = initialData;
+  const callers = users.some((user) => user.id === currentUser.id) ? users : [currentUser, ...users];
+  const [campaigns, setCampaigns] = useState(initialData.campaigns);
+  const [selectedCampaignId, setSelectedCampaignId] = useState(initialData.campaigns[0].id);
   const [view, setView] = useState<View>("campaigns");
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [callLogs, setCallLogs] = useState<CallLog[]>(initialCallLogs);
-  const [tasks, setTasks] = useState<FollowUpTask[]>(initialTasks);
-  const [sqls, setSqls] = useState<SalesQualifiedLead[]>(initialSqls);
+  const [callLogs, setCallLogs] = useState<CallLog[]>(initialData.callLogs);
+  const [tasks, setTasks] = useState<FollowUpTask[]>(initialData.followUpTasks);
+  const [sqls, setSqls] = useState<SalesQualifiedLead[]>(initialData.salesQualifiedLeads);
+  const [simulationNotice, setSimulationNotice] = useState("");
   const [accountIndex, setAccountIndex] = useState(0);
   const [selectedContactId, setSelectedContactId] = useState("");
   const [selectedPhoneType, setSelectedPhoneType] = useState<PhoneType>("Office");
@@ -110,8 +107,8 @@ export default function CampaignApp() {
   }
 
   function addCampaign() {
-    const id = `campaign-${Date.now()}`;
-    const template = initialCampaigns[0];
+    const id = `${demoMode ? "demo-" : ""}campaign-${Date.now()}`;
+    const template = campaigns[0];
     const pending: Campaign = { ...template, id, name: "New Pending Campaign", targetMarket: "Add target market", status: "Pending Approval", expectedStartDate: "2026-08-01", startDate: undefined, ownerId: currentUser.id, launchNotes: "Add launch notes before approval.", locked: true, accountIds: [] };
     setCampaigns((existing) => [...existing, pending]);
     setEditingId(id);
@@ -125,6 +122,16 @@ export default function CampaignApp() {
     setTaskText("");
   }
 
+  function openAccount(account: Account) {
+    const containingCampaign = campaigns.find((item) => item.accountIds.includes(account.id) && isReady(item)) ?? campaigns.find((item) => item.accountIds.includes(account.id));
+    if (!containingCampaign) return;
+    setSelectedCampaignId(containingCampaign.id);
+    setAccountIndex(containingCampaign.accountIds.indexOf(account.id));
+    setSelectedContactId("");
+    setNotice("");
+    setView(isReady(containingCampaign) ? "calling" : "overview");
+  }
+
   function moveAccount(direction: number) {
     setAccountIndex((current) => Math.min(Math.max(current + direction, 0), campaignAccounts.length - 1));
     setSelectedContactId("");
@@ -135,47 +142,56 @@ export default function CampaignApp() {
   function logCall(result: CallResult) {
     if (!activeContact || !activeAccount || !selectedPhone) return;
     const timestamp = new Date().toISOString();
-    setCallLogs((existing) => [{ id: `log-${timestamp}`, campaignId: campaign.id, accountId: activeAccount.id, contactId: activeContact.id, userId: currentUser.id, phoneType: selectedPhone.type, phoneNumber: selectedPhone.number, result, note: note.trim(), timestamp }, ...existing]);
-    if (taskText.trim()) setTasks((existing) => [{ id: `task-${timestamp}`, contactId: activeContact.id, accountId: activeAccount.id, userId: currentUser.id, text: taskText.trim(), due: "Tomorrow", status: "Open" }, ...existing]);
+    setCallLogs((existing) => [{ id: `${demoMode ? "demo-" : ""}log-${timestamp}`, campaignId: campaign.id, accountId: activeAccount.id, contactId: activeContact.id, userId: currentUser.id, phoneType: selectedPhone.type, phoneNumber: selectedPhone.number, result, note: note.trim(), timestamp }, ...existing]);
+    if (taskText.trim()) setTasks((existing) => [{ id: `${demoMode ? "demo-" : ""}task-${timestamp}`, contactId: activeContact.id, accountId: activeAccount.id, userId: currentUser.id, text: taskText.trim(), due: "Tomorrow", status: "Open" }, ...existing]);
+    if (demoMode) setSimulationNotice(`${result} saved in this demo session only. No call was placed and no external system was updated.`);
     setNote(""); setTaskText("");
   }
 
   function createSql() {
     if (!activeContact || !activeAccount || sqls.some((sql) => sql.contactId === activeContact.id && sql.campaignId === campaign.id)) return;
     const timestamp = new Date().toISOString();
-    setSqls((existing) => [{ id: `sql-${timestamp}`, campaignId: campaign.id, accountId: activeAccount.id, contactId: activeContact.id, userId: currentUser.id, rank: sqlRank, handoffNote: note.trim() || `${activeContact.name} meets the campaign criteria.`, createdAt: timestamp }, ...existing]);
+    setSqls((existing) => [{ id: `${demoMode ? "demo-" : ""}sql-${timestamp}`, campaignId: campaign.id, accountId: activeAccount.id, contactId: activeContact.id, userId: currentUser.id, rank: sqlRank, handoffNote: note.trim() || `${activeContact.name} meets the campaign criteria.`, createdAt: timestamp }, ...existing]);
+    if (demoMode) setSimulationNotice("SQL saved to isolated demo state. Salesforce synchronization and notifications remain disabled.");
   }
 
   return (
-    <main className="app-shell">
+    <main className="application-root">
+      {demoMode && <div className="demo-banner" role="status"><div><strong>DEMO MODE — Sample data only</strong><span>Real calls, email, notifications, deletion and external sync are disabled.</span></div><form action={exitPath} method="post"><button type="submit">Exit Demo</button></form></div>}
+      <div className="app-shell">
       <aside className="sidebar" aria-label="Primary navigation">
         <div><p className="eyebrow">Mammoth Equipment</p><h1>BD Campaign Tool</h1><p className="muted">Campaigns, calls and handoffs</p></div>
         <nav className="nav-list">
           <button className={view === "campaigns" ? "active" : ""} onClick={() => setView("campaigns")}>Campaigns</button>
+          <button className={view === "accounts" ? "active" : ""} onClick={() => setView("accounts")}>Accounts</button>
+          <button className={view === "contacts" ? "active" : ""} onClick={() => setView("contacts")}>Contacts</button>
+          <button className={view === "tasks" ? "active" : ""} onClick={() => setView("tasks")}>Tasks & assignments</button>
+          <button className={view === "dashboard" ? "active" : ""} onClick={() => setView("dashboard")}>Reports</button>
           <button className={view === "training" ? "active" : ""} onClick={() => setView("training")}>Training</button>
-          {view !== "campaigns" && view !== "training" && <>
+          {(view === "overview" || view === "calling") && <>
             <button className={view === "overview" ? "active" : ""} onClick={() => setView("overview")}>Campaign overview</button>
             <button className={view === "calling" ? "active" : ""} onClick={startCalling}>Calling</button>
-            <button className={view === "dashboard" ? "active" : ""} onClick={() => setView("dashboard")}>Team dashboard</button>
-            <button className={view === "database" ? "active" : ""} onClick={() => setView("database")}>Database</button>
           </>}
         </nav>
-        <div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>Demo administrator</p><span className="demo-access">No login required</span></div></div>
+        <div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>{currentUser.role} · {currentUser.email}</p>{demoMode ? <span className="demo-access">Isolated demo session</span> : signOutPath ? <a href={signOutPath}>Sign out</a> : null}</div></div>
       </aside>
 
       <section className="workspace">
-        {view === "campaigns" && <CampaignsPage campaigns={campaigns} editingId={editingId} leaderboard={overallLeaderboard} onAdd={addCampaign} onEdit={setEditingId} onOpen={openCampaign} onUpdate={updateCampaign} />}
+        {view === "campaigns" && <CampaignsPage accounts={accounts} campaigns={campaigns} contacts={contacts} editingId={editingId} leaderboard={overallLeaderboard} onAdd={addCampaign} onEdit={setEditingId} onOpen={openCampaign} onUpdate={updateCampaign} users={users} />}
+        {view === "accounts" && <AccountsPage accounts={accounts} contacts={contacts} onOpen={openAccount} />}
+        {view === "contacts" && <ContactsPage accounts={accounts} callLogs={callLogs} contacts={contacts} />}
+        {view === "tasks" && <TasksPage accounts={accounts} contacts={contacts} tasks={tasks} users={users} />}
         {view === "training" && <Training />}
-        {view === "overview" && <CampaignOverview campaign={campaign} notice={notice} onBack={() => setView("campaigns")} onStart={startCalling} />}
-        {view === "calling" && activeAccount && activeContact && <CallingConsole account={activeAccount} accountContacts={accountContacts} accountIndex={accountIndex} accountTotal={campaignAccounts.length} campaign={campaign} contact={activeContact} contactHistory={contactHistory} logs={callLogs} note={note} onCreateSql={createSql} onLogCall={logCall} onMoveAccount={moveAccount} onSelectContact={selectContact} options={options} selectedPhone={selectedPhone} selectedPhoneType={selectedPhoneType} setNote={setNote} setPhoneType={setSelectedPhoneType} setSqlRank={setSqlRank} setTaskText={setTaskText} sqlRank={sqlRank} sqls={sqls} taskText={taskText} />}
-        {view === "dashboard" && <Dashboard campaign={campaign} metrics={metrics} sqls={sqls} tasks={tasks} />}
-        {view === "database" && <Database callLogs={callLogs} />}
+        {view === "overview" && <CampaignOverview campaign={campaign} contacts={contacts} notice={notice} onBack={() => setView("campaigns")} onStart={startCalling} />}
+        {view === "calling" && activeAccount && activeContact && <CallingConsole account={activeAccount} accountContacts={accountContacts} accountIndex={accountIndex} accountTotal={campaignAccounts.length} campaign={campaign} contact={activeContact} contactHistory={contactHistory} demoMode={demoMode} logs={callLogs} note={note} onCreateSql={createSql} onLogCall={logCall} onMoveAccount={moveAccount} onSelectContact={selectContact} onSimulateCall={() => setSimulationNotice(`Simulated call connected to ${activeContact.name}. Choose a disposition below; no real call was placed.`)} options={options} selectedPhone={selectedPhone} selectedPhoneType={selectedPhoneType} setNote={setNote} setPhoneType={setSelectedPhoneType} setSqlRank={setSqlRank} setTaskText={setTaskText} simulationNotice={simulationNotice} sqlRank={sqlRank} sqls={sqls} taskText={taskText} />}
+        {view === "dashboard" && <Dashboard campaign={campaign} contacts={contacts} metrics={metrics} sqls={sqls} tasks={tasks} />}
       </section>
+      </div>
     </main>
   );
 }
 
-function CampaignsPage({ campaigns, editingId, leaderboard, onAdd, onEdit, onOpen, onUpdate }: { campaigns: Campaign[]; editingId: string | null; leaderboard: LeaderboardEntry[]; onAdd: () => void; onEdit: (id: string | null) => void; onOpen: (campaign: Campaign) => void; onUpdate: (id: string, update: Partial<Campaign>) => void }) {
+function CampaignsPage({ accounts, campaigns, contacts, editingId, leaderboard, onAdd, onEdit, onOpen, onUpdate, users }: { accounts: Account[]; campaigns: Campaign[]; contacts: Contact[]; editingId: string | null; leaderboard: LeaderboardEntry[]; onAdd: () => void; onEdit: (id: string | null) => void; onOpen: (campaign: Campaign) => void; onUpdate: (id: string, update: Partial<Campaign>) => void; users: User[] }) {
   return <div className="screen">
     <div className="page-heading"><div><p className="eyebrow">Campaign management</p><h2>Campaigns</h2><p className="muted">Review launch readiness and open an approved campaign to begin calling.</p></div><button className="primary" onClick={onAdd}>+ Add pending campaign</button></div>
     <section className="campaign-leaderboard" aria-labelledby="caller-leaderboard-title">
@@ -183,7 +199,7 @@ function CampaignsPage({ campaigns, editingId, leaderboard, onAdd, onEdit, onOpe
       <div className="leaderboard-table" role="table" aria-label="Caller leaderboard">
         <div className="leaderboard-header" role="row"><span>Rank</span><span>Caller</span><span>Calls</span><span>Connects</span><span>SQLs</span><span>Points</span></div>
         {leaderboard.slice(0, 5).map((user, index) => <div className="leaderboard-row" role="row" key={user.id}>
-          <span className={`rank rank-${index + 1}`}>{index + 1}</span><span className="leader-name"><i>{user.name[0]}</i><span><strong>{user.name}</strong><small>{user.role === "Admin" ? "Administrator" : "Caller"}</small></span></span><strong>{user.calls}</strong><strong>{user.connects}</strong><strong>{user.sqls}</strong><b>{user.points} pts</b>
+          <span className={`rank rank-${index + 1}`}>{index + 1}</span><span className="leader-name"><i>{user.name[0]}</i><span><strong>{user.name}</strong><small>{user.role}</small></span></span><strong>{user.calls}</strong><strong>{user.connects}</strong><strong>{user.sqls}</strong><b>{user.points} pts</b>
         </div>)}
       </div>
       <p className="points-note">Scoring: 1 point per call attempt, 2 for voicemail, 4 for a connect, plus 5/10/15 points for Bronze/Silver/Gold SQLs.</p>
@@ -204,6 +220,26 @@ function CampaignsPage({ campaigns, editingId, leaderboard, onAdd, onEdit, onOpe
       })}
     </tbody></table></div>
   </div>;
+}
+
+function AccountsPage({ accounts, contacts, onOpen }: { accounts: Account[]; contacts: Contact[]; onOpen: (account: Account) => void }) {
+  return <div className="screen"><div className="page-heading"><div><p className="eyebrow">Account coverage</p><h2>Accounts</h2><p className="muted">Review each organization and open its detailed calling workspace.</p></div><span className="scope-pill">{accounts.length} accounts</span></div><div className="account-grid">{accounts.map((account) => {
+    const accountContacts = contacts.filter((contact) => contact.accountId === account.id);
+    return <article key={account.id}><div><span className="account-status">{account.status}</span><h3>{account.name}</h3><p>{account.market} · {account.size}</p></div><p>{account.notes}</p><div className="account-card-footer"><span>{accountContacts.length} contacts</span><button className="primary" onClick={() => onOpen(account)}>Open account details</button></div></article>;
+  })}</div></div>;
+}
+
+function ContactsPage({ accounts, callLogs, contacts }: { accounts: Account[]; callLogs: CallLog[]; contacts: Contact[] }) {
+  return <div className="screen"><div><p className="eyebrow">Contact list</p><h2>Contacts</h2><p className="muted">Phone fields and outcomes shown here are limited to the active data scope.</p></div><div className="campaign-table-wrap"><table><thead><tr><th>Name</th><th>Account</th><th>Title</th><th>Available phones</th><th>Latest result</th></tr></thead><tbody>{contacts.map((contact) => <tr key={contact.id}><td><strong>{contact.name}</strong><span>{contact.email}</span></td><td>{accounts.find((a) => a.id === contact.accountId)?.name}</td><td>{contact.title}</td><td>{phoneOptions(contact).map((phone) => <span key={phone.type}>{phone.type}: {phone.number}{phone.extension ? ` ext. ${phone.extension}` : ""}</span>)}{!phoneOptions(contact).length && <span>No phone available</span>}</td><td>{callLogs.find((log) => log.contactId === contact.id)?.result ?? "Not called"}</td></tr>)}</tbody></table></div></div>;
+}
+
+function TasksPage({ accounts, contacts, tasks, users }: { accounts: Account[]; contacts: Contact[]; tasks: FollowUpTask[]; users: User[] }) {
+  return <div className="screen"><div className="page-heading"><div><p className="eyebrow">Work queue</p><h2>Tasks & assignments</h2><p className="muted">Follow-ups assigned to callers, the local sales representative, and the product SME.</p></div><span className="scope-pill">{tasks.filter((task) => task.status === "Open").length} open</span></div><div className="assignment-grid">{tasks.map((task) => {
+    const contact = contacts.find((item) => item.id === task.contactId);
+    const account = accounts.find((item) => item.id === task.accountId);
+    const assignee = users.find((item) => item.id === task.userId);
+    return <article key={task.id}><span className={`ready-pill ${task.status === "Open" ? "ready" : "not-ready"}`}>{task.status}</span><h3>{task.text}</h3><p>{contact?.name} · {account?.name}</p><div><strong>{assignee?.name}</strong><span>{assignee?.role} · Due {task.due}</span></div></article>;
+  })}</div></div>;
 }
 
 function Training() {
@@ -232,13 +268,13 @@ function Training() {
       <article><span>01</span><h3>Campaign readiness</h3><p>Draft and Pending Approval campaigns stay locked. Calling opens when a campaign is Approved or Active and unlocked.</p></article>
       <article><span>02</span><h3>Overview & script</h3><p>Use the campaign overview for launch notes, talk track, discovery questions and the exact qualification criteria.</p></article>
       <article><span>03</span><h3>Calling workspace</h3><p>Move account by account, switch contacts and phone types, log outcomes, notes and follow-up actions in one place.</p></article>
-      <article><span>04</span><h3>Dashboard & database</h3><p>Track campaign KPIs and follow-ups in the dashboard. Use the database to review contacts, phones and latest outcomes.</p></article>
+      <article><span>04</span><h3>Reports & contact list</h3><p>Track campaign KPIs and follow-ups in reports. Use the contact list to review phone fields and latest outcomes.</p></article>
     </div></section>
     <section className="quality-bar"><div><p className="eyebrow">A strong handoff includes</p><h3>Need · timing · current equipment · decision process · requested next action</h3></div><p>Write the handoff so the sales rep can act without replaying the call.</p></section>
   </div>;
 }
 
-function CampaignOverview({ campaign, notice, onBack, onStart }: { campaign: Campaign; notice: string; onBack: () => void; onStart: () => void }) {
+function CampaignOverview({ campaign, contacts, notice, onBack, onStart }: { campaign: Campaign; contacts: Contact[]; notice: string; onBack: () => void; onStart: () => void }) {
   return <div className="screen"><div className="hero-row"><div><button className="back-label" onClick={onBack} type="button">← All campaigns</button><h2>{campaign.name}</h2><p>{campaign.summary}</p></div><button className="primary" onClick={onStart}>{isReady(campaign) ? "Enter calling workflow" : "Check campaign readiness"}</button></div>
     {notice && <div className="readiness-message" role="alert"><strong>Campaign locked</strong><p>{notice}</p><p><b>Launch notes:</b> {campaign.launchNotes} <b>Expected start:</b> {campaign.expectedStartDate}</p></div>}
     <div className="metric-strip"><Metric label="Status" value={campaign.status} /><Metric label="Accounts" value={campaign.accountIds.length} /><Metric label="Contacts" value={contacts.filter((c) => campaign.accountIds.includes(c.accountId)).length} /><Metric label="Expected launch" value={campaign.expectedStartDate} /><Metric label="Calling" value={isReady(campaign) ? "Unlocked" : "Locked"} /></div>
@@ -246,13 +282,14 @@ function CampaignOverview({ campaign, notice, onBack, onStart }: { campaign: Cam
   </div>;
 }
 
-function CallingConsole(props: { account: (typeof accounts)[number]; accountContacts: typeof contacts; accountIndex: number; accountTotal: number; campaign: Campaign; contact: (typeof contacts)[number]; contactHistory: CallLog[]; logs: CallLog[]; note: string; onCreateSql: () => void; onLogCall: (result: CallResult) => void; onMoveAccount: (direction: number) => void; onSelectContact: (id: string) => void; options: ReturnType<typeof phoneOptions>; selectedPhone?: ReturnType<typeof phoneOptions>[number]; selectedPhoneType: PhoneType; setNote: (v: string) => void; setPhoneType: (v: PhoneType) => void; setSqlRank: (v: SqlRank) => void; setTaskText: (v: string) => void; sqlRank: SqlRank; sqls: SalesQualifiedLead[]; taskText: string }) {
-  const { account, accountContacts, accountIndex, accountTotal, campaign, contact, contactHistory, logs, note, onCreateSql, onLogCall, onMoveAccount, onSelectContact, options, selectedPhone, selectedPhoneType, setNote, setPhoneType, setSqlRank, setTaskText, sqlRank, sqls, taskText } = props;
+function CallingConsole(props: { account: Account; accountContacts: Contact[]; accountIndex: number; accountTotal: number; campaign: Campaign; contact: Contact; contactHistory: CallLog[]; demoMode: boolean; logs: CallLog[]; note: string; onCreateSql: () => void; onLogCall: (result: CallResult) => void; onMoveAccount: (direction: number) => void; onSelectContact: (id: string) => void; onSimulateCall: () => void; options: ReturnType<typeof phoneOptions>; selectedPhone?: ReturnType<typeof phoneOptions>[number]; selectedPhoneType: PhoneType; setNote: (v: string) => void; setPhoneType: (v: PhoneType) => void; setSqlRank: (v: SqlRank) => void; setTaskText: (v: string) => void; simulationNotice: string; sqlRank: SqlRank; sqls: SalesQualifiedLead[]; taskText: string }) {
+  const { account, accountContacts, accountIndex, accountTotal, campaign, contact, contactHistory, demoMode, logs, note, onCreateSql, onLogCall, onMoveAccount, onSelectContact, onSimulateCall, options, selectedPhone, selectedPhoneType, setNote, setPhoneType, setSqlRank, setTaskText, simulationNotice, sqlRank, sqls, taskText } = props;
   const isSql = sqls.some((sql) => sql.contactId === contact.id && sql.campaignId === campaign.id);
   return <div className="calling-workspace">
     <aside className="account-panel"><p className="eyebrow">Account {accountIndex + 1} of {accountTotal}</p><h2>{account.name}</h2><span className="account-status">{account.status}</span><p>{account.market} · {account.size}</p><div className="account-nav"><button disabled={accountIndex === 0} onClick={() => onMoveAccount(-1)}>← Previous</button><button disabled={accountIndex === accountTotal - 1} onClick={() => onMoveAccount(1)}>Next →</button></div><section><h3>Account notes</h3><p>{account.notes}</p></section><section><h3>Account history</h3>{account.history.map((line) => <p className="history-line" key={line}>{line}</p>)}</section></aside>
     <aside className="contact-panel"><div><p className="eyebrow">Contacts</p><h3>{accountContacts.length} people at this account</h3></div><div className="contact-picker">{accountContacts.map((item) => { const latest = logs.find((log) => log.contactId === item.id); const hasSql = sqls.some((sql) => sql.contactId === item.id); const best = phoneOptions(item)[0]; return <button className={item.id === contact.id ? "selected" : ""} key={item.id} onClick={() => onSelectContact(item.id)}><span><strong>{item.name}</strong><small>{item.title}</small><small>{best ? `${best.type}: ${best.number}` : "No phone number"}</small></span><span className="contact-indicators"><i>{hasSql ? "SQL created" : latest?.result ?? "Not called"}</i></span></button>; })}</div></aside>
-    <section className="call-main-panel"><div className="call-header"><div><p className="eyebrow">Selected contact</p><h2>{contact.name}</h2><p>{contact.title} · {contact.email}</p></div>{selectedPhone ? <a className="call-link" href={createTelLink(selectedPhone.number)}>Call {selectedPhone.type}</a> : <span className="no-phone">No phone available</span>}</div>
+    <section className="call-main-panel"><div className="call-header"><div><p className="eyebrow">Selected contact</p><h2>{contact.name}</h2><p>{contact.title} · {contact.email}</p></div>{selectedPhone ? demoMode ? <button className="call-link" onClick={onSimulateCall}>Simulate {selectedPhone.type} call</button> : <a className="call-link" href={createTelLink(selectedPhone.number)}>Call {selectedPhone.type}</a> : <span className="no-phone">No phone available</span>}</div>
+      {demoMode && <div className="demo-safety-note"><strong>Simulation only</strong><p>{simulationNotice || "Click Simulate call, then record a disposition. RingCentral, Zoom Phone, email, Salesforce and notifications are not contacted."}</p></div>}
       <div className="phone-grid">{options.length ? options.map((option) => <button className={selectedPhoneType === option.type ? "selected" : ""} key={option.type} onClick={() => setPhoneType(option.type)}><span>{option.type}</span><strong>{option.number}</strong>{option.extension && <small>Extension {option.extension}</small>}</button>) : <p className="muted">This contact has no phone numbers. You can skip them or use email.</p>}</div>
       <label>Call note<textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Short outcome note…" /></label>
       <div className="quick-actions"><button className="connected" disabled={!selectedPhone} onClick={() => onLogCall("Connected")}>Connected</button><button disabled={!selectedPhone} onClick={() => onLogCall("Not connected")}>Not connected</button><button disabled={!selectedPhone} onClick={() => onLogCall("Voicemail")}>Voicemail</button><button onClick={() => onLogCall("Skipped")}>Skipped</button></div>
@@ -262,12 +299,8 @@ function CallingConsole(props: { account: (typeof accounts)[number]; accountCont
   </div>;
 }
 
-function Dashboard({ campaign, metrics, sqls, tasks }: { campaign: Campaign; metrics: { completed: number; connects: number; voicemails: number; sqlCount: number; callsByUser: LeaderboardEntry[] }; sqls: SalesQualifiedLead[]; tasks: FollowUpTask[] }) {
+function Dashboard({ campaign, contacts, metrics, sqls, tasks }: { campaign: Campaign; contacts: Contact[]; metrics: { completed: number; connects: number; voicemails: number; sqlCount: number; callsByUser: LeaderboardEntry[] }; sqls: SalesQualifiedLead[]; tasks: FollowUpTask[] }) {
   return <div className="screen"><div><p className="eyebrow">{campaign.name}</p><h2>Team dashboard</h2></div><div className="metric-strip"><Metric label="Calls" value={metrics.completed} /><Metric label="Connects" value={metrics.connects} /><Metric label="Voicemails" value={metrics.voicemails} /><Metric label="SQLs" value={metrics.sqlCount} /></div><div className="dashboard-grid"><section><h3>Leaderboard</h3><div className="leaderboard">{[...metrics.callsByUser].sort((a,b) => b.points-a.points).map((user, index) => <article key={user.id}><span>{index+1}</span><div><strong>{user.name}</strong><p>{user.calls} calls · {user.connects} connects · {user.sqls} SQLs</p></div><b>{user.points} pts</b></article>)}</div></section><section><h3>Open follow-ups</h3><div className="history-list">{tasks.filter((task) => task.status === "Open").map((task) => <article key={task.id}><strong>{task.text}</strong><span>{contacts.find((c) => c.id === task.contactId)?.name} · {task.due}</span></article>)}</div></section><section><h3>Recent SQLs</h3><div className="history-list">{sqls.filter((sql) => sql.campaignId === campaign.id).map((sql) => <article key={sql.id}><strong>{sql.rank} · {contacts.find((c) => c.id === sql.contactId)?.name}</strong><p>{sql.handoffNote}</p></article>)}</div></section></div></div>;
-}
-
-function Database({ callLogs }: { callLogs: CallLog[] }) {
-  return <div className="screen"><div><p className="eyebrow">Database</p><h2>Contacts and accounts</h2></div><div className="campaign-table-wrap"><table><thead><tr><th>Name</th><th>Account</th><th>Title</th><th>Available phones</th><th>Latest result</th></tr></thead><tbody>{contacts.map((contact) => <tr key={contact.id}><td><strong>{contact.name}</strong><span>{contact.email}</span></td><td>{accounts.find((a) => a.id === contact.accountId)?.name}</td><td>{contact.title}</td><td>{phoneOptions(contact).map((phone) => <span key={phone.type}>{phone.type}: {phone.number}{phone.extension ? ` ext. ${phone.extension}` : ""}</span>)}{!phoneOptions(contact).length && <span>No phone available</span>}</td><td>{callLogs.find((log) => log.contactId === contact.id)?.result ?? "Not called"}</td></tr>)}</tbody></table></div></div>;
 }
 
 function InfoBlock({ title, items }: { title: string; items: string[] }) { return <section><h3>{title}</h3><ul>{items.map((item) => <li key={item}>{item}</li>)}</ul></section>; }

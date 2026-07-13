@@ -1,80 +1,10 @@
-export type CampaignStatus = "Draft" | "Pending Approval" | "Approved" | "Active" | "Completed";
-export type CallResult = "Connected" | "Not connected" | "Voicemail" | "Skipped";
-export type PhoneType = "Office" | "Direct" | "Mobile";
-export type SqlRank = "Gold" | "Silver" | "Bronze";
-
-export type User = { id: string; name: string; role: "Admin" | "BDR" };
-
-export type Campaign = {
-  id: string;
-  name: string;
-  targetMarket: string;
-  status: CampaignStatus;
-  expectedStartDate: string;
-  startDate?: string;
-  ownerId: string;
-  launchNotes: string;
-  locked: boolean;
-  accountIds: string[];
-  goal: string;
-  summary: string;
-  script: string[];
-  keyQuestions: string[];
-  qualificationCriteria: string[];
-  handoffInstructions: string[];
-};
-
-export type Account = {
-  id: string;
-  name: string;
-  market: string;
-  size: string;
-  status: "Not started" | "In progress" | "Connected" | "Complete";
-  notes: string;
-  history: string[];
-};
-
-export type Contact = {
-  id: string;
-  accountId: string;
-  name: string;
-  title: string;
-  officePhone?: string;
-  officeExtension?: string;
-  directPhone?: string;
-  mobilePhone?: string;
-  email: string;
-  location: string;
-  status: "New" | "Called" | "Connected" | "Voicemail" | "Skipped";
-};
-
-export type CallLog = {
-  id: string;
-  campaignId: string;
-  accountId: string;
-  contactId: string;
-  userId: string;
-  phoneType: PhoneType;
-  phoneNumber: string;
-  result: CallResult;
-  note: string;
-  timestamp: string;
-};
-
-export type FollowUpTask = {
-  id: string; contactId: string; accountId: string; userId: string;
-  text: string; due: string; status: "Open" | "Done";
-};
-
-export type SalesQualifiedLead = {
-  id: string; campaignId: string; accountId: string; contactId: string; userId: string;
-  rank: SqlRank; handoffNote: string; createdAt: string;
-};
+import type { Account, CallLog, Campaign, CampaignData, Contact, FollowUpTask, SalesQualifiedLead, User } from "./campaignTypes";
+export type { Account, CallLog, CallResult, Campaign, CampaignStatus, Contact, FollowUpTask, PhoneType, SalesQualifiedLead, SqlRank, User } from "./campaignTypes";
 
 export const users: User[] = [
-  { id: "user-1", name: "Michael Reimer", role: "Admin" },
-  { id: "user-2", name: "Avery Chen", role: "BDR" },
-  { id: "user-3", name: "Nina Patel", role: "Admin" },
+  { id: "user-1", name: "Michael Reimer", email: "michael@example.com", role: "Admin" },
+  { id: "user-2", name: "Avery Chen", email: "avery@example.com", role: "BDR" },
+  { id: "user-3", name: "Nina Patel", email: "nina@example.com", role: "Admin" },
 ];
 
 const campaignPlaybook = {
@@ -123,3 +53,5 @@ export const callLogs: CallLog[] = [
 
 export const followUpTasks: FollowUpTask[] = [{ id: "task-1", contactId: "contact-3", accountId: "account-2", userId: "user-2", text: "Send loader spec sheet", due: "Tomorrow", status: "Open" }];
 export const salesQualifiedLeads: SalesQualifiedLead[] = [{ id: "sql-1", campaignId: "campaign-1", accountId: "account-2", contactId: "contact-3", userId: "user-2", rank: "Silver", handoffNote: "Interested in wheel loader availability before September.", createdAt: "2026-07-09T16:35:00.000Z" }];
+
+export const productionData: CampaignData = { users, campaigns, accounts, contacts, callLogs, followUpTasks, salesQualifiedLeads };
