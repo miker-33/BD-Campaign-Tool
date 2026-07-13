@@ -1,7 +1,7 @@
 export type CampaignStatus = "Draft" | "Pending Approval" | "Approved" | "Active" | "Completed";
 export type ParticipationType = "Owner" | "Caller" | "Follow-up Assignee";
 export type CallResult = "Connected" | "Not connected" | "Voicemail" | "Skipped" | "Unavailable" | "Invalid number";
-export type PhoneType = "Office" | "Direct" | "Mobile";
+export type PhoneType = "Office" | "Direct" | "Mobile" | "Other";
 export type SqlRank = "Gold" | "Silver" | "Bronze";
 export type UserRole = "System Admin" | "User";
 export type SyncStatus = "Local Only" | "Ready to Sync" | "Synced" | "Possible Duplicate" | "Conflict" | "Do Not Sync" | "Not Connected";

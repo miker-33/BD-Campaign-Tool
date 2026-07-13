@@ -164,8 +164,9 @@ label { display:grid; gap:7px; font-weight:750; }
 .call-header p { margin:4px 0 0; color:var(--muted); }
 .no-phone { border-radius:7px; background:#f1f2f3; padding:11px; color:var(--muted); }
 .phone-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-.phone-grid button { display:grid; gap:3px; min-height:78px; padding:10px; border:1px solid var(--line); background:#fff; color:var(--ink); text-align:left; }
-.phone-grid button.selected { border:2px solid var(--primary); background:#eff8f7; }
+.phone-grid button,.phone-grid a { display:grid; gap:3px; min-height:78px; padding:10px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); text-align:left; text-decoration:none; }
+.phone-grid button:hover,.phone-grid a:hover { border-color:var(--primary); background:#f5faf9; }
+.phone-grid button.selected,.phone-grid a.selected { border:2px solid var(--primary); background:#eff8f7; }
 .phone-grid span,.phone-grid small { color:var(--muted); font-size:.75rem; }
 .quick-actions { display:grid; grid-template-columns:repeat(4,minmax(100px,1fr)); gap:8px; }
 .quick-actions button { min-height:52px; background:#283746; color:#fff; }
@@ -222,6 +223,10 @@ legend { padding:0 5px; font-size:.78rem; font-weight:800; }
 .updates-feed h3 { margin:12px 0 6px; }
 .updates-feed>article>span { color:var(--muted); font-size:.77rem; }
 .callback-badge { align-self:start; border-radius:999px; background:#fff0c9; padding:4px 6px; color:#78520e; font-size:.62rem; font-style:normal; }
+.contact-queue-panel { min-height:calc(100vh - 56px); }
+.expanded-contact-picker { align-content:start; }
+.expanded-contact-picker>button { min-height:96px; }
+.next-contact-button { white-space:nowrap; }
 .pinned-call-updates { margin-top:18px; border-top:1px solid var(--line); padding-top:14px; }
 .callback-return { border:1px solid #d7b76d; border-radius:8px; background:#fff8e8; padding:13px; }
 .callback-return p { margin:4px 0; }

@@ -3,11 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
-const [app, types, fixtures, workflow, salesforce, schema, demoSession, routeAccess, auth] = await Promise.all([
+const [app, types, fixtures, workflow, salesforce, schema, demoSession, routeAccess, auth, css] = await Promise.all([
   readFile(new URL("app/campaign-app.tsx", root), "utf8"), readFile(new URL("app/lib/campaignTypes.ts", root), "utf8"),
   readFile(new URL("app/lib/fixtureFactory.ts", root), "utf8"), readFile(new URL("app/lib/workflow.ts", root), "utf8"),
   readFile(new URL("app/lib/salesforce.ts", root), "utf8"), readFile(new URL("db/schema.ts", root), "utf8"),
-  readFile(new URL("app/demo/demo-session.ts", root), "utf8"), readFile(new URL("app/route-access.ts", root), "utf8"), readFile(new URL("app/chatgpt-auth.ts", root), "utf8"),
+  readFile(new URL("app/demo/demo-session.ts", root), "utf8"), readFile(new URL("app/route-access.ts", root), "utf8"), readFile(new URL("app/chatgpt-auth.ts", root), "utf8"), readFile(new URL("app/globals.css", root), "utf8"),
 ]);
 
 async function fetchApp(path="/", init={}, origin="http://localhost") { const workerUrl=new URL("dist/server/index.js",root); workerUrl.searchParams.set("test",`${process.pid}-${Date.now()}-${Math.random()}`); const {default:worker}=await import(workerUrl.href); return worker.fetch(new Request(`${origin}${path}`,init),{ASSETS:{fetch:async()=>new Response("Not found",{status:404})}},{waitUntil(){},passThroughOnException(){}}); }
@@ -48,3 +48,18 @@ test("32. existing Campaign and calling functionality still works",async()=>{con
 
 test("demo session remains isolated and HttpOnly",()=>{assert.match(demoSession,/Path=\/demo/);assert.match(demoSession,/HttpOnly/);assert.match(demoSession,/SameSite=Lax/)});
 test("migration is additive and includes all Phase 1 tables",()=>{for(const table of ["campaignParticipants","tasks","scheduledCallbacks","campaignUpdates","recordAssignments","duplicateFlags","accounts","contacts"])assert.match(schema,new RegExp(`export const ${table}`));assert.doesNotMatch(schema,/drop|delete/i)});
+
+const nextContactSource=app.slice(app.indexOf("function nextContact"),app.indexOf("function logCall"));
+const callingSource=app.slice(app.indexOf("function Calling("),app.indexOf("function Tasks("));
+test("Calling top-right action displays Next Contact",()=>assert.match(callingSource,/next-contact-button[\s\S]*Next Contact →/));
+test("Next Contact selects the next available Contact",()=>assert.match(nextContactSource,/setContactId\(nextInAccount\.id\)/));
+test("Next Contact does not create a call activity",()=>assert.doesNotMatch(nextContactSource,/setLogs|call-|CallLog/));
+test("Next Contact does not mark the Contact unavailable",()=>assert.doesNotMatch(nextContactSource,/Unavailable|Invalid number|setContacts/));
+test("Next Contact advances to the next Account when needed",()=>{assert.match(nextContactSource,/accountIndex\+1/);assert.match(nextContactSource,/setAccountIndex\(index\)/)});
+test("Next Contact handles the end of the Campaign queue",()=>assert.match(nextContactSource,/reached the end of the available Campaign calling queue/));
+test("Next Contact warns before discarding unsaved notes",()=>{assert.match(nextContactSource,/note\.trim\(\)/);assert.match(nextContactSource,/window\.confirm/)});
+test("phone-number cards remain clickable for manual and simulated calls",()=>{assert.match(callingSource,/phone-number-card/);assert.match(callingSource,/href=\{createTelLink\(phone\.number\)\}/);assert.match(callingSource,/p\.onSimulate\(\)/);assert.match(types,/"Other"/)});
+test("Pinned Updates are not rendered on the Calling screen",()=>assert.doesNotMatch(callingSource,/Pinned updates|pinned-call-updates|UpdateList/));
+test("Campaign Updates remain on Overview and navigation",()=>{assert.match(app,/Campaign Updates/);assert.match(app,/Pinned Campaign Updates/)});
+test("available-Contacts area expands into the removed Updates space",()=>{assert.match(callingSource,/contact-queue-panel/);assert.match(callingSource,/expanded-contact-picker/);assert.match(css,/contact-queue-panel \{ min-height/)});
+test("Scheduled Callback details remain visible on Calling",()=>{assert.match(callingSource,/Scheduled Callback · Due/);assert.match(callingSource,/previousCallNotes/);assert.match(callingSource,/phoneNumber/)});
