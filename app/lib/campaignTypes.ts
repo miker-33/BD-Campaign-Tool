@@ -1,6 +1,7 @@
 export type CampaignStatus = "Draft" | "Pending Approval" | "Approved" | "Active" | "Completed";
 export type ParticipationType = "Owner" | "Caller" | "Follow-up Assignee";
 export type CallResult = "Connected" | "Not connected" | "Voicemail" | "Skipped" | "Unavailable" | "Invalid number";
+export type CallStatus = "Not Started" | "Connected" | "Not Connected" | "Voicemail" | "Callback" | "Invalid";
 export type PhoneType = "Office" | "Direct" | "Mobile" | "Other";
 export type SqlRank = "Gold" | "Silver" | "Bronze";
 export type UserRole = "System Admin" | "User";
@@ -77,7 +78,19 @@ export type ScheduledCallback = {
 export type SalesQualifiedLead = {
   id: string; campaignId: string; accountId: string; contactId: string; createdByUserId: string;
   assignedUserId: string; opportunityNeed: string; relevantProduct: string; currentSupplier?: string;
-  timing: string; agreedNextStep: string; rank: SqlRank; additionalNotes: string; requiredTaskId: string; createdAt: string;
+  timing: string; agreedNextStep: string; rank: SqlRank; status?: string; additionalNotes: string; requiredTaskId: string; createdAt: string;
+};
+
+export type CampaignContactState = {
+  id: string; campaignId: string; contactId: string; callStatus: CallStatus;
+  callbackRequired: boolean; updatedAt: string;
+};
+
+export type AuditSource = "Campaign Grid" | "Bulk Assignment" | "Calling Screen" | "Import" | "System Update";
+export type AuditEvent = {
+  id: string; campaignId: string; accountId: string; contactId?: string; fieldChanged: string;
+  previousValue: string; newValue: string; userId: string; timestamp: string; source: AuditSource;
+  bulkOperationId?: string;
 };
 
 export type CampaignUpdate = {
@@ -95,6 +108,7 @@ export type CampaignData = {
   contacts: Contact[]; callLogs: CallLog[]; followUpTasks: FollowUpTask[];
   scheduledCallbacks: ScheduledCallback[]; salesQualifiedLeads: SalesQualifiedLead[];
   campaignUpdates: CampaignUpdate[]; assignments: RecordAssignment[];
+  campaignContactStates: CampaignContactState[]; auditEvents: AuditEvent[];
 };
 
 export function contactName(contact: Contact) {
