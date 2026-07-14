@@ -79,8 +79,8 @@ export default function CampaignApp({currentUser:initialUser,initialData,demoMod
   const account=campaignAccounts[accountIndex] ?? campaignAccounts[0];
   const rawAccountContacts=account ? contacts.filter((contact)=>contact.accountId===account.id) : [];
   const managerAccess=isCampaignOwnerOrAdmin(currentUser,campaign);
-  const queueAssignments=managerAccess?[]:assignments;
-  const availableContacts=contactsAvailableToCaller(rawAccountContacts,callbacks,currentUser.id,new Date("2026-07-13T14:00:00"),queueAssignments,campaign.id).map((item)=>({...item,campaignCallStatus:effectiveCallStatus(contactStates.find((state)=>state.campaignId===campaign.id&&state.contactId===item.id),callbacks.find((callback)=>callback.campaignId===campaign.id&&callback.contactId===item.id),new Date("2026-07-13T14:00:00"))}));
+  const queueContacts=(items:Contact[])=>managerAccess?[...items]:contactsAvailableToCaller(items,callbacks,currentUser.id,new Date("2026-07-13T14:00:00"),assignments,campaign.id);
+  const availableContacts=queueContacts(rawAccountContacts).map((item)=>({...item,campaignCallStatus:effectiveCallStatus(contactStates.find((state)=>state.campaignId===campaign.id&&state.contactId===item.id),callbacks.find((callback)=>callback.campaignId===campaign.id&&callback.contactId===item.id),new Date("2026-07-13T14:00:00"))}));
   const contact=byId(availableContacts,contactId) ?? availableContacts[0];
   const phones=contact ? phoneOptions(contact) : [];
   const selectedPhone=phones.find((phone)=>phone.type===phoneType) ?? phones[0];
@@ -94,7 +94,7 @@ export default function CampaignApp({currentUser:initialUser,initialData,demoMod
   const overallLeaders=useMemo(()=>leaderboard(logs,sqls,allCallers),[logs,sqls,allCallers]);
 
   function openCampaign(next:Campaign){setCampaignId(next.id);setAccountIndex(0);setContactId("");setNotice(isReady(next)?"":"This campaign is not ready to start yet. Please check the launch notes or start date.");setView("overview");}
-  function startCalling(){if(!isReady(campaign)){setNotice("This campaign is not ready to start yet. Please check the launch notes or start date.");return;} const due=callbacks.find((c)=>c.campaignId===campaign.id&&c.assignedCallerId===currentUser.id&&effectiveCallbackStatus(c,new Date("2026-07-13T14:00:00"))==="Available to Call"); const dueAccount=due?campaign.accountIds.indexOf(due.accountId):-1; setAccountIndex(dueAccount>=0?dueAccount:campaignAccounts.findIndex((a)=>contactsAvailableToCaller(contacts.filter((c)=>c.accountId===a.id),callbacks,currentUser.id,new Date("2026-07-13T14:00:00"),queueAssignments,campaign.id).length>0)); setContactId(due?.contactId??"");setView("calling");}
+  function startCalling(){if(!isReady(campaign)){setNotice("This campaign is not ready to start yet. Please check the launch notes or start date.");return;} const due=callbacks.find((c)=>c.campaignId===campaign.id&&c.assignedCallerId===currentUser.id&&effectiveCallbackStatus(c,new Date("2026-07-13T14:00:00"))==="Available to Call"); const dueAccount=due?campaign.accountIds.indexOf(due.accountId):-1; setAccountIndex(dueAccount>=0?dueAccount:campaignAccounts.findIndex((a)=>queueContacts(contacts.filter((c)=>c.accountId===a.id)).length>0)); setContactId(due?.contactId??"");setView("calling");}
   function openGrid(preset?:string){setGridPreset(preset??(isCampaignOwnerOrAdmin(currentUser,campaign)?"All Campaign Contacts":"My Calling List"));setView("campaignContacts");}
   function openContactInCalling(id:string){const selected=byId(contacts,id);if(!selected)return;setAccountIndex(Math.max(0,campaign.accountIds.indexOf(selected.accountId)));setContactId(id);setPhoneType(phoneOptions(selected)[0]?.type??"Office");setView("calling");}
   function selectContact(id:string){setContactId(id);const next=byId(contacts,id);setPhoneType(next?phoneOptions(next)[0]?.type??"Office":"Office");setNote("");setShowCallback(false);setShowSql(false);}
@@ -104,7 +104,7 @@ export default function CampaignApp({currentUser:initialUser,initialData,demoMod
     const nextInAccount=availableContacts[currentPosition+1];
     if(nextInAccount){setContactId(nextInAccount.id);setPhoneType(phoneOptions(nextInAccount)[0]?.type??"Office");setNote("");setShowCallback(false);setShowSql(false);setQueueNotice("");return;}
     for(let index=accountIndex+1;index<campaignAccounts.length;index+=1){
-      const nextAccountContacts=contactsAvailableToCaller(contacts.filter((item)=>item.accountId===campaignAccounts[index].id),callbacks,currentUser.id,new Date("2026-07-13T14:00:00"),queueAssignments,campaign.id);
+      const nextAccountContacts=queueContacts(contacts.filter((item)=>item.accountId===campaignAccounts[index].id));
       if(nextAccountContacts.length){setAccountIndex(index);setContactId(nextAccountContacts[0].id);setPhoneType(phoneOptions(nextAccountContacts[0])[0]?.type??"Office");setNote("");setShowCallback(false);setShowSql(false);setQueueNotice("");return;}
     }
     setQueueNotice("You have reached the end of the available Campaign calling queue.");
