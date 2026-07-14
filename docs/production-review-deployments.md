@@ -2,6 +2,8 @@
 
 The BD Campaign Tool uses one repository and one shared `CampaignApp` component. Hosting selects the runtime mode; there is no review-only fork of the product UI.
 
+Public review URL: <https://bd-campaign-review.reimer-mk.chatgpt.site>
+
 ## Deployment boundaries
 
 | Deployment | App mode | Authentication | Data | External writes |
@@ -57,5 +59,9 @@ The review Site has its own `.openai/hosting.review.json` project identifier and
 Both Sites deployments are saved from the same Git commit. A release is complete only when that exact commit has been pushed to both Sites source remotes and a version for each Site has been saved and deployed. The platform does not currently provide a single atomic dual-Site publish, so republishing is a deliberate two-target operation.
 
 After deploying the review Site, verify its root and direct routes in a signed-out browser before changing the legacy `/demo` flow. Once review is confirmed, `/demo` and old `/demo/*` links redirect to `REVIEW_SITE_URL`; the old cookie/session implementation and hosted secret are removed.
+
+## Legacy demo audit
+
+The former demo session was not retained as dormant code. Its HMAC cookie module, entry/recovery page, demo data singleton, dashboard, retry control, and start/exit handlers were deleted. The Worker no longer accepts or injects `DEMO_SESSION_SECRET`. Only two lightweight compatibility handlers remain: `/demo` and `/demo/*`, both of which redirect to the verified review deployment without creating a cookie.
 
 Rollback is performed independently by redeploying the previous healthy version on each Site. Record both version numbers in the release report.

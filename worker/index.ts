@@ -1,13 +1,11 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import { DEMO_SESSION_SECRET_HEADER } from "../app/demo/demo-session";
 import { APP_MODE_HEADER, AUTH_ENABLED_HEADER, DATA_PROVIDER_HEADER, EXTERNAL_WRITES_HEADER, REVIEW_SITE_URL_HEADER } from "../app/lib/runtimeConfig";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
-  DEMO_SESSION_SECRET?: string;
   APP_MODE?: string;
   AUTH_ENABLED?: string;
   DATA_PROVIDER?: string;
@@ -54,14 +52,11 @@ const worker = {
     }
 
     const internalHeaders = new Headers(request.headers);
-    for (const header of [DEMO_SESSION_SECRET_HEADER, APP_MODE_HEADER, AUTH_ENABLED_HEADER, DATA_PROVIDER_HEADER, EXTERNAL_WRITES_HEADER, REVIEW_SITE_URL_HEADER]) internalHeaders.delete(header);
+    for (const header of [APP_MODE_HEADER, AUTH_ENABLED_HEADER, DATA_PROVIDER_HEADER, EXTERNAL_WRITES_HEADER, REVIEW_SITE_URL_HEADER]) internalHeaders.delete(header);
     const appMode = env.APP_MODE === "review" ? "review" : "production";
     if (appMode === "review") {
-      const prohibited = [env.DB, env.DEMO_SESSION_SECRET, env.SALESFORCE_CLIENT_SECRET, env.RINGCENTRAL_CLIENT_SECRET, env.ZOOM_CLIENT_SECRET, env.EMAIL_API_KEY, env.WEBHOOK_SECRET].some(Boolean);
+      const prohibited = [env.DB, env.SALESFORCE_CLIENT_SECRET, env.RINGCENTRAL_CLIENT_SECRET, env.ZOOM_CLIENT_SECRET, env.EMAIL_API_KEY, env.WEBHOOK_SECRET].some(Boolean);
       if (prohibited) return new Response("Review configuration contains a prohibited production binding.", { status: 503 });
-    }
-    if (env.DEMO_SESSION_SECRET) {
-      internalHeaders.set(DEMO_SESSION_SECRET_HEADER, env.DEMO_SESSION_SECRET);
     }
     internalHeaders.set(APP_MODE_HEADER, appMode);
     internalHeaders.set(AUTH_ENABLED_HEADER, env.AUTH_ENABLED ?? (appMode === "review" ? "false" : "true"));
