@@ -47,8 +47,10 @@ pnpm dev
 Build for production:
 
 ```bash
-pnpm build
+pnpm run build:production
 ```
+
+The separately hosted public review environment uses the same UI with deterministic sample data, no authentication, and disabled external writes. See [docs/production-review-deployments.md](docs/production-review-deployments.md) for its safety and publishing procedure.
 
 ## Intentionally left out of v1
 
