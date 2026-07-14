@@ -1,3 +1,12 @@
 import { buildCampaignData } from "./fixtureFactory";
-export const demoData = buildCampaignData("demo-", true);
+import type { CampaignData } from "./campaignTypes";
+
+let initializedDemoData: CampaignData | undefined;
+
+export function initializeDemoData(): CampaignData {
+  initializedDemoData ??= buildCampaignData("demo-", true);
+  return initializedDemoData;
+}
+
+export const demoData = initializeDemoData();
 export const demoUser = demoData.users[0];

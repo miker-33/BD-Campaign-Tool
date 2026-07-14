@@ -1,6 +1,6 @@
 export type RouteAccess = "public" | "demo" | "production";
 
-const PUBLIC_PATHS = new Set(["/demo", "/favicon.svg", "/og.png"]);
+const PUBLIC_PATHS = new Set(["/demo", "/demo/start", "/favicon.svg", "/og.png"]);
 
 export function routeAccessFor(pathname: string): RouteAccess {
   if (

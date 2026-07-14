@@ -1,23 +1,6 @@
-import {
-  createDemoSessionId,
-  DEMO_DASHBOARD_PATH,
-  demoSessionCookie,
-  readDemoSessionId,
-} from "./demo-session";
+import { enterDemo } from "./demo-entry";
 
-export function enterDemo(request: Request) {
-  const sessionId =
-    readDemoSessionId(request.headers.get("cookie")) ?? createDemoSessionId();
-
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: new URL(DEMO_DASHBOARD_PATH, request.url).toString(),
-      "Set-Cookie": demoSessionCookie(sessionId, request.url),
-      "Cache-Control": "no-store",
-    },
-  });
-}
+export { enterDemo };
 
 export const GET = enterDemo;
 export const HEAD = enterDemo;
