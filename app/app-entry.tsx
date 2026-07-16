@@ -50,7 +50,7 @@ function reviewRoute(pathname: string): { view: CampaignView; campaignId?: strin
   }
   const viewByRoute: Record<string, CampaignView> = {
     dashboard: "dashboard", campaigns: "campaigns", accounts: "accounts", contacts: "contacts",
-    tasks: "tasks", reports: "dashboard", training: "training",
+    tasks: "tasks", callbacks: "callbacks", reports: "dashboard", training: "training",
   };
   return { view: viewByRoute[segments[0] ?? ""] ?? "campaigns" };
 }
