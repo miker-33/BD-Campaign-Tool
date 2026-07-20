@@ -67,7 +67,8 @@ export function assignmentAuditEvents(campaignId:string, accountIds:string[], co
 
 export const todayIso = () => new Date().toISOString().slice(0, 10);
 
-export function effectiveCallbackStatus(callback: ScheduledCallback, now = new Date()): ScheduledCallback["status"] {
+export function effectiveCallbackStatus(callback: ScheduledCallback | undefined, now = new Date()): ScheduledCallback["status"] {
+  if (!callback) return "Cancelled";
   if (!['Scheduled', 'Available to Call'].includes(callback.status)) return callback.status;
   const due = new Date(`${callback.callbackDate}T${callback.callbackTime || '00:00'}:00`);
   return due <= now ? "Available to Call" : "Scheduled";

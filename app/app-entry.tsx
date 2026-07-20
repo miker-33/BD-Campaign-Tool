@@ -5,6 +5,7 @@ import { productionServices, reviewServices } from "./lib/appServices";
 import { reviewData, REVIEW_ADMIN_ID } from "./lib/reviewData";
 import { runtimeConfigFromHeaders, validateRuntimeConfig } from "./lib/runtimeConfig";
 import { productionData } from "./lib/sampleData";
+import { withPersistedCampaigns } from "./lib/persistedCampaignData";
 
 export default async function AppEntry({ pathname }: { pathname: string }) {
   const config = runtimeConfigFromHeaders(await headers());
@@ -38,7 +39,8 @@ export default async function AppEntry({ pathname }: { pathname: string }) {
     email: authenticatedUser.email,
     role: "User" as const,
   };
-  return <CampaignApp currentUser={currentUser} initialData={productionData} initialView={reviewRoute(pathname).view} signOutPath={chatGPTSignOutPath(pathname)} services={productionServices} />;
+  const productionCampaignData = await withPersistedCampaigns(productionData);
+  return <CampaignApp currentUser={currentUser} initialData={productionCampaignData} initialView={reviewRoute(pathname).view} signOutPath={chatGPTSignOutPath(pathname)} services={productionServices} />;
 }
 
 function reviewRoute(pathname: string): { view: CampaignView; campaignId?: string } {

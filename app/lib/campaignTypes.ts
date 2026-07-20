@@ -1,5 +1,5 @@
 export type CampaignStatus = "Draft" | "Pending Approval" | "Approved" | "Active" | "Completed";
-export type ParticipationType = "Owner" | "Caller" | "Follow-up Assignee";
+export type ParticipationType = "Owner" | "Caller" | "Follow-up Assignee" | "Local Sales Representative" | "Product SME";
 export type CallResult = "Connected" | "Not connected" | "Voicemail" | "Skipped" | "Unavailable" | "Invalid number";
 export type CallStatus = "Not Started" | "Connected" | "Not Connected" | "Voicemail" | "Callback" | "Invalid";
 export type PhoneType = "Office" | "Direct" | "Mobile" | "Other";
@@ -29,9 +29,11 @@ export type ProductSme = {
 export type Campaign = {
   id: string; name: string; targetMarket: string; status: CampaignStatus;
   expectedStartDate: string; startDate?: string; ownerId: string; launchNotes: string;
-  locked: boolean; accountIds: string[]; goal: string; summary: string; script: string[];
+  locked: boolean; accountIds: string[]; contactIds?: string[]; goal: string; summary: string; script: string[];
   keyQuestions: string[]; qualificationCriteria: string[]; handoffInstructions: string[];
-  productSme?: ProductSme; lastViewedUpdateAt?: string;
+  productSme?: ProductSme; lastViewedUpdateAt?: string; description?: string;
+  division?: "Mammoth" | "Lynx" | "Stallion" | "Other"; productFocus?: string;
+  targetCustomer?: string; endDate?: string; createdBy?: string; createdAt?: string;
 };
 
 export type Account = {

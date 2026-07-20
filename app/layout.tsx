@@ -19,13 +19,13 @@ export async function generateMetadata(): Promise<Metadata> {
   const protocol = requestHeaders.get("x-forwarded-proto") ?? (host.includes("localhost") ? "http" : "https");
   const imageUrl = `${protocol}://${host}/og.png`;
   const title = "BD Campaign Tool | Mammoth Equipment";
-  const description = "Plan campaigns, log calls, qualify SQLs and track caller performance in one focused workflow.";
+  const description = "Set up campaigns, import account and contact lists, assign teams, log calls and track follow-up in one focused workflow.";
 
   return {
     title,
     description,
     icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
-    openGraph: { title, description, type: "website", images: [{ url: imageUrl, width: 1536, height: 1024, alt: "Mammoth Equipment BD Campaign Tool" }] },
+    openGraph: { title, description, type: "website", images: [{ url: imageUrl, width: 1744, height: 916, alt: "BD Campaign Tool guided campaign setup" }] },
     twitter: { card: "summary_large_image", title, description, images: [imageUrl] },
   };
 }
