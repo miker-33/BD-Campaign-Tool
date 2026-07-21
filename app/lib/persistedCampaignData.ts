@@ -56,6 +56,7 @@ export async function withPersistedCampaigns(base: CampaignData): Promise<Campai
         startDate: row.start_date ?? undefined, ownerId: row.owner_id, launchNotes: row.launch_notes,
         locked: Boolean(row.locked), accountIds: memberships.map((item) => item.account_id!).filter(Boolean),
         contactIds: contactMemberships.map((item) => item.contact_id!).filter(Boolean),
+        accountCount: memberships.length, contactCount: contactMemberships.length,
         summary: row.description || row.objective,
         script: row.instructions.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
         keyQuestions: [], qualificationCriteria: [], handoffInstructions: [],

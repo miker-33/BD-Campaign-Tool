@@ -411,7 +411,17 @@ legend { padding: 0 5px; font-size: 12px; font-weight: 850; }
 .csv-dropzone.has-file { border-style: solid; border-color: #8fc1a2; background: #f3faf8; }
 .message { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 13px; }
 .error-message { border-color: #e3a99b; background: #fff3f0; color: #7a2f21; }
-.import-summary { display: grid; grid-template-columns: repeat(6, minmax(110px, 1fr)); gap: 8px; }
+.import-summary { display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 8px; }
+.import-progress-panel { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: #f8fafb; }
+.import-progress-panel ol { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.import-progress-panel li { display: grid; grid-template-columns: 22px 1fr; align-items: center; gap: 6px; color: var(--text-muted); font-size: 11px; }
+.import-progress-panel li > span { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: #dfe5e8; font-weight: 800; }
+.import-progress-panel li.current, .import-progress-panel li.complete { color: var(--primary); }
+.import-progress-panel li.current > span, .import-progress-panel li.complete > span { background: var(--primary); color: #fff; }
+.import-progress-panel li small { grid-column: 1 / -1; min-height: 28px; }
+.import-progress-panel progress { width: 100%; accent-color: var(--primary); }
+.pagination-bar, .pagination-bar > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-muted); font-size: 12px; }
+.grouped-account { display: block; margin-top: 3px; color: var(--primary); font-size: 10px; font-weight: 750; }
 .preview-table-wrap { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
 .preview-table { min-width: 1750px; background: #fff; font-size: 12px; }
 .preview-table th { position: sticky; top: 0; z-index: 2; background: #eef2f3; }
@@ -493,6 +503,7 @@ legend { padding: 0 5px; font-size: 12px; font-weight: 850; }
   .wizard-progress button { border-right: 0; border-bottom: 1px solid var(--border); }
   .wizard-progress button:not(.current):not(.complete) { display: none; }
   .import-summary { grid-template-columns: repeat(2, 1fr); }
+  .import-progress-panel ol { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 560px) {

@@ -151,7 +151,7 @@ export default function CampaignApp({currentUser:initialUser,initialData,reviewM
     setParticipants((items)=>[...result.participants,...items]);
     const timestamp=new Date().toISOString();
     setContactStates((items)=>[...result.contacts.map((contact)=>({id:`campaign-contact-${crypto.randomUUID()}`,campaignId:result.campaign.id,contactId:contact.id,callStatus:"Not Started" as CallStatus,callbackRequired:false,updatedAt:timestamp})),...items]);
-    setNotice(`${result.campaign.name} was saved with ${result.summary.accountsFound} accounts and ${result.summary.contactsFound} contacts.`);
+    setNotice(`${result.campaign.name} was saved with ${result.summary.uniqueAccounts} accounts and ${result.summary.contactsFound} contacts; ${result.summary.existingAccountsMatched} existing accounts matched and ${result.summary.accountsConsolidated} account rows consolidated. ${result.summary.failedRows ? `${result.summary.failedRows} invalid rows were rejected.` : "All included rows were processed."}`);
   }
   const reviewUsers=users.filter((user)=>["review-user-owner","review-user-campaign-owner","review-user-caller-1","review-user-caller-2","review-user-followup-1"].includes(user.id));
   const shared={accounts,contacts,users,campaigns,tasks,callbacks,sqls,logs,updates,participants,currentUser,reviewMode,assignments,contactStates,auditEvents};

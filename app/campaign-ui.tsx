@@ -2,7 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-unused-expressions -- Set membership is updated with concise add/delete branches in controlled selection handlers. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Account, AuditEvent, CallLog, CallResult, CallStatus, Campaign, CampaignContactState,
   CampaignParticipant, CampaignUpdate, Contact, FollowUpTask, PhoneType, RecordAssignment,
@@ -10,9 +10,10 @@ import type {
 } from "./lib/campaignTypes";
 import { contactName } from "./lib/campaignTypes";
 import {
-  analyzeImportRows, csvTemplate, parseCsv,
+  IMPORT_CHUNK_SIZE, MAX_IMPORT_FILE_BYTES, PREVIEW_PAGE_SIZE,
+  analyzeImportRowsAsync, csvTemplate, emptyImportSummary, parseCsvAsync, rejectedRowsCsv,
   type CampaignImportResult, type CampaignSetupDetails, type CampaignSetupTeam,
-  type CsvColumn, type ImportRow,
+  type CsvColumn, type ImportProgress, type ImportRow, type ImportStage, type ImportSummary,
 } from "./lib/campaignImport";
 import { createTelLink } from "./lib/integrations";
 import { localSalesforcePreparation } from "./lib/salesforce";
@@ -108,7 +109,7 @@ export function Campaigns({ campaigns, contacts, accounts, users, leaders, curre
     {wizardOpen && <CampaignSetupWizard open users={users} currentUser={currentUser} onClose={() => setWizardOpen(false)} onCreated={(result) => { onCreated(result); setWizardOpen(false); }} />}
     <div className="compact-kpis"><Metric label="All campaigns" value={counts.all} /><Metric label="Active" value={counts.active} /><Metric label="Ready to call" value={counts.ready} /><Metric label="Locked" value={counts.locked} /></div>
     <section className="filter-bar"><label className="search-field">Search campaigns<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Campaign, market or owner" /></label><SelectField label="Status" value={status} set={setStatus} options={["Draft", "Pending Approval", "Approved", "Active", "Completed"].map((item) => [item, item])} /><SelectField label="Readiness" value={readiness} set={setReadiness} options={[["Ready", "Ready"], ["Locked", "Locked"]]} /><Button variant="tertiary" onClick={() => { setSearch(""); setStatus("All"); setReadiness("All"); }}>Clear filters</Button></section>
-    <section className="panel"><div className="section-heading"><div><h3>Campaign list</h3><p>{filtered.length} of {campaigns.length} campaigns</p></div></div>{filtered.length ? <div className="table-scroll"><table className="campaign-table"><thead><tr><th>Campaign</th><th>Target market</th><th>Status / readiness</th><th>Start date</th><th>Owner</th><th>Size</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>{filtered.map((campaign) => <tr key={campaign.id} className={campaign.status === "Active" ? "active-row" : ""} onDoubleClick={() => onOpen(campaign)}><td><strong>{campaign.name}</strong><span className="row-note">{campaign.launchNotes}</span></td><td>{campaign.targetMarket}</td><td><div className="badge-stack"><StatusBadge text={campaign.status} /><StatusBadge text={isReady(campaign) ? "Ready" : "Locked"} /></div></td><td>{campaign.startDate ?? campaign.expectedStartDate}</td><td>{userName(users, campaign.ownerId)}</td><td>{campaign.accountIds.filter((id) => byId(accounts, id)).length} accounts<span>{contacts.filter((contact) => inCampaign(campaign, contact)).length} contacts</span></td><td><Button variant="primary" compact onClick={() => onOpen(campaign)}>Open</Button></td></tr>)}</tbody></table></div> : <EmptyState title="No campaigns match" copy="Clear one or more filters to see the campaign list." action={<Button onClick={() => { setSearch(""); setStatus("All"); setReadiness("All"); }}>Clear filters</Button>} />}</section>
+    <section className="panel"><div className="section-heading"><div><h3>Campaign list</h3><p>{filtered.length} of {campaigns.length} campaigns</p></div></div>{filtered.length ? <div className="table-scroll"><table className="campaign-table"><thead><tr><th>Campaign</th><th>Target market</th><th>Status / readiness</th><th>Start date</th><th>Owner</th><th>Size</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>{filtered.map((campaign) => <tr key={campaign.id} className={campaign.status === "Active" ? "active-row" : ""} onDoubleClick={() => onOpen(campaign)}><td><strong>{campaign.name}</strong><span className="row-note">{campaign.launchNotes}</span></td><td>{campaign.targetMarket}</td><td><div className="badge-stack"><StatusBadge text={campaign.status} /><StatusBadge text={isReady(campaign) ? "Ready" : "Locked"} /></div></td><td>{campaign.startDate ?? campaign.expectedStartDate}</td><td>{userName(users, campaign.ownerId)}</td><td>{campaign.accountCount ?? campaign.accountIds.filter((id) => byId(accounts, id)).length} accounts<span>{campaign.contactCount ?? contacts.filter((contact) => inCampaign(campaign, contact)).length} contacts</span></td><td><Button variant="primary" compact onClick={() => onOpen(campaign)}>Open</Button></td></tr>)}</tbody></table></div> : <EmptyState title="No campaigns match" copy="Clear one or more filters to see the campaign list." action={<Button onClick={() => { setSearch(""); setStatus("All"); setReadiness("All"); }}>Clear filters</Button>} />}</section>
     <section className="panel secondary-panel"><div className="section-heading"><div><p className="eyebrow">Caller performance</p><h3>Caller leaderboard</h3></div><p className="points-help" title="Connected 4 pts · Voicemail 2 pts · Other completed calls 1 pt · SQLs 5–15 pts">How points work ⓘ</p></div><div className="leaderboard-table"><div className="leaderboard-header"><span>Rank</span><span>Caller</span><span>Calls</span><span>Connects</span><span>SQLs</span><span>Points</span></div>{leaders.map((leader, index) => <div className="leaderboard-row" key={leader.id}><span className={`rank rank-${index + 1}`}>{index + 1}</span><strong>{leader.name}</strong><span>{leader.calls}</span><span>{leader.connects}</span><span>{leader.sqls}</span><b>{leader.points}</b></div>)}</div></section>
   </div>;
 }
@@ -121,12 +122,17 @@ function CampaignSetupWizard({ open, users, currentUser, onClose, onCreated }: {
   const [details, setDetails] = useState<CampaignSetupDetails>(() => emptyCampaignDetails(currentUser.id));
   const [team, setTeam] = useState<CampaignSetupTeam>({ callerIds: [], localRepIds: [], productSmeIds: [] });
   const [rows, setRows] = useState<ImportRow[]>([]);
+  const [summary, setSummary] = useState<ImportSummary>(() => emptyImportSummary());
   const [fileName, setFileName] = useState("");
+  const [fileSize, setFileSize] = useState(0);
+  const [importId, setImportId] = useState("");
   const [fileError, setFileError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [previewPage, setPreviewPage] = useState(1);
+  const validationVersion = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
-  const analysis = useMemo(() => analyzeImportRows(rows), [rows]);
 
   function patchDetails<K extends keyof CampaignSetupDetails>(key: K, value: CampaignSetupDetails[K]) {
     setDetails((before) => ({ ...before, [key]: value }));
@@ -138,10 +144,20 @@ function CampaignSetupWizard({ open, users, currentUser, onClose, onCreated }: {
     if (!file) return;
     setFileError("");
     if (!file.name.toLowerCase().endsWith(".csv")) { setFileError("Choose a .csv file."); return; }
+    if (file.size > MAX_IMPORT_FILE_BYTES) { setFileError(`This file is ${(file.size / 1024 / 1024).toFixed(1)} MB. CSV files may not exceed 20 MB.`); return; }
     try {
-      setRows(parseCsv(await file.text())); setFileName(file.name);
+      const text = await readCsvFile(file, (loaded, total) => setProgress({ stage: "Uploading", current: loaded, total, message: `Reading ${formatBytes(loaded)} of ${formatBytes(total)}` }));
+      const parsed = await parseCsvAsync(text, (current, total) => setProgress({ stage: "Parsing", current, total, message: `Parsed ${formatBytes(current)} of ${formatBytes(total)}` }));
+      const analyzed = await analyzeImportRowsAsync(parsed, (current, total) => setProgress({ stage: "Validating", current, total, message: `Validated ${current.toLocaleString()} of ${total.toLocaleString()} rows` }));
+      setRows(analyzed.rows); setSummary(analyzed.summary); setFileName(file.name); setFileSize(file.size); setPreviewPage(1);
+      const recovery = readImportRecovery();
+      if (recovery && recovery.fileName === file.name && recovery.fileSize === file.size) {
+        setImportId(recovery.importId); setDetails(recovery.details); setTeam(recovery.team);
+        setFileError("Interrupted import found. Continuing it will safely skip rows already saved.");
+      } else setImportId(crypto.randomUUID());
     } catch (error) {
-      setRows([]); setFileName(""); setFileError(error instanceof Error ? error.message : "The CSV could not be read.");
+      setRows([]); setSummary(emptyImportSummary()); setFileName(""); setFileSize(0); setProgress(null);
+      setFileError(error instanceof Error ? error.message : "The CSV could not be read.");
     }
   }
   function downloadTemplate() {
@@ -150,54 +166,74 @@ function CampaignSetupWizard({ open, users, currentUser, onClose, onCreated }: {
     link.href = url; link.download = "bd-campaign-contacts-template.csv"; link.click();
     URL.revokeObjectURL(url);
   }
+  async function applyRowChange(next: ImportRow[]) {
+    const version = ++validationVersion.current;
+    setRows(next);
+    const analyzed = await analyzeImportRowsAsync(next, (current, total) => setProgress({ stage: "Validating", current, total, message: `Revalidated ${current.toLocaleString()} of ${total.toLocaleString()} rows` }));
+    if (version !== validationVersion.current) return;
+    setRows(analyzed.rows); setSummary(analyzed.summary);
+  }
   function updateCell(sourceRow: number, column: CsvColumn, value: string) {
-    setRows((items) => items.map((row) => row.sourceRow === sourceRow ? { ...row, [column]: value } : row));
+    void applyRowChange(rows.map((row) => row.sourceRow === sourceRow ? { ...row, [column]: value } : row));
   }
   function toggleExcluded(sourceRow: number) {
-    setRows((items) => items.map((row) => row.sourceRow === sourceRow ? { ...row, excluded: !row.excluded } : row));
+    void applyRowChange(rows.map((row) => row.sourceRow === sourceRow ? { ...row, excluded: !row.excluded } : row));
   }
   const canContinue = step === 0 ? Boolean(details.name.trim() && details.ownerId)
     : step === 1 ? rows.length > 0
-    : step === 2 ? analysis.summary.blockedRows === 0 && analysis.summary.accountsFound > 0
+    : step === 2 ? summary.successfulRows > 0 && summary.uniqueAccounts > 0
     : true;
   async function save(requestedStatus: "Draft" | "Pending Approval") {
     setSaving(true); setSaveError("");
     try {
-      const response = await fetch("/api/admin/campaigns/import", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ details, team, rows: analysis.rows, sourceFileName: fileName, requestedStatus }),
-      });
-      const body = await response.json() as CampaignImportResult & { error?: string };
-      if (!response.ok) throw new Error(body.error || "The campaign could not be saved.");
-      onCreated(body);
+      const activeImportId = importId || crypto.randomUUID();
+      if (!importId) setImportId(activeImportId);
+      writeImportRecovery({ importId: activeImportId, fileName, fileSize, details, team });
+      setProgress({ stage: "Checking contacts/accounts", current: 0, total: rows.length, message: "Preparing resumable import" });
+      await importRequest({ action: "start", importId: activeImportId, details, team, sourceFileName: fileName, sourceFileSize: fileSize, totalRows: rows.length, requestedStatus });
+      setProgress({ stage: "Checking contacts/accounts", current: rows.length, total: rows.length, message: `${rows.length.toLocaleString()} rows ready in ${Math.ceil(rows.length / IMPORT_CHUNK_SIZE).toLocaleString()} database batches` });
+      for (let index = 0; index < rows.length; index += IMPORT_CHUNK_SIZE) {
+        const response = await importRequest<{ processedRows: number }>({ action: "chunk", importId: activeImportId, rows: rows.slice(index, index + IMPORT_CHUNK_SIZE) });
+        setProgress({ stage: "Importing", current: response.processedRows, total: rows.length, message: `Imported or rejected ${response.processedRows.toLocaleString()} of ${rows.length.toLocaleString()} rows` });
+      }
+      setProgress({ stage: "Finalizing", current: 0, total: 1, message: "Calculating final account, contact, warning, and rejection totals" });
+      const result = await importRequest<CampaignImportResult>({ action: "finalize", importId: activeImportId });
+      setProgress({ stage: "Finalizing", current: 1, total: 1, message: `Campaign finalized with ${result.summary.successfulRows.toLocaleString()} successful rows` });
+      localStorage.removeItem(IMPORT_RECOVERY_KEY);
+      onCreated(result);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "The campaign could not be saved.");
+      setSaveError(`${error instanceof Error ? error.message : "The campaign could not be saved."} Retry to resume from the last completed batch.`);
     } finally { setSaving(false); }
   }
+
+  const pageCount = Math.max(1, Math.ceil(rows.length / PREVIEW_PAGE_SIZE));
+  const visibleRows = rows.slice((previewPage - 1) * PREVIEW_PAGE_SIZE, previewPage * PREVIEW_PAGE_SIZE);
 
   return <Drawer open={open} wide title="New Campaign" eyebrow="Admin campaign setup" onClose={saving ? () => undefined : onClose} footer={
     <><Button variant="tertiary" disabled={saving} onClick={onClose}>{step === 0 ? "Cancel" : "Cancel Setup"}</Button>{step > 0 && <Button disabled={saving} onClick={() => setStep((value) => value - 1)}>Back</Button>}{step < 4 ? <Button variant="primary" disabled={!canContinue || saving} onClick={() => setStep((value) => value + 1)}>Continue</Button> : <><Button disabled={saving} onClick={() => save("Draft")}>{saving ? "Saving..." : "Save as Draft"}</Button><Button variant="primary" disabled={saving} onClick={() => save("Pending Approval")}>{saving ? "Saving..." : "Submit for Approval"}</Button></>}</>
   }>
     <nav className="wizard-progress" aria-label="Campaign setup progress">{wizardSteps.map((label, index) => <button type="button" key={label} className={index === step ? "current" : index < step ? "complete" : ""} disabled={index > step} onClick={() => index < step && setStep(index)}><span>{index < step ? "✓" : index + 1}</span><b>{label}</b></button>)}</nav>
+    {progress && <ImportProgressPanel progress={progress} />}
     {step === 0 && <CampaignDetailsStep details={details} users={users} patch={patchDetails} />}
     {step === 1 && <div className="wizard-section"><div><h3>Upload contact list</h3><p>Use the template so accounts and phone fields import cleanly.</p></div>
-      <div className="upload-actions"><Button onClick={downloadTemplate}>Download CSV Template</Button><p>Each row is one contact. Repeat the account name for multiple contacts. Only account_name is required.</p></div>
+      <div className="upload-actions"><Button onClick={downloadTemplate}>Download CSV Template</Button><p>Each row is one contact. Repeat the account name for multiple contacts. Only account_name is required. Limit: 25,000 rows and 20 MB.</p></div>
       <div className={`csv-dropzone ${fileName ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void loadFile(event.dataTransfer.files[0]); }}>
         <input ref={fileRef} className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => void loadFile(event.target.files?.[0])} />
         <span aria-hidden="true">CSV</span>{fileName ? <><h3>{fileName}</h3><p>{rows.length} data rows ready to review</p><div className="row-buttons"><Button compact onClick={() => fileRef.current?.click()}>Replace File</Button><Button compact variant="tertiary" onClick={() => { setRows([]); setFileName(""); if (fileRef.current) fileRef.current.value = ""; }}>Cancel</Button></div></> : <><h3>Drag and drop your CSV here</h3><p>or choose it from your computer</p><Button variant="primary" onClick={() => fileRef.current?.click()}>Browse Files</Button></>}
       </div>{fileError && <div className="message error-message" role="alert">{fileError}</div>}
     </div>}
-    {step === 2 && <div className="wizard-section review-import"><div><h3>Review and fix data</h3><p>Warnings can be imported. Fix or exclude rows marked as errors.</p></div>
-      <ImportSummaryCards summary={analysis.summary} />
-      {analysis.summary.blockedRows > 0 && <div className="message error-message" role="alert"><strong>{analysis.summary.blockedRows} row(s) cannot be imported.</strong> Edit the highlighted cell or exclude the row.</div>}
-      <div className="preview-table-wrap"><table className="preview-table"><thead><tr><th>Include</th><th>Row</th>{previewColumns.map((column) => <th key={column}>{column.replaceAll("_", " ")}</th>)}<th>Issues</th></tr></thead><tbody>{analysis.rows.map((row) => <tr key={row.sourceRow} className={row.excluded ? "excluded-row" : row.issues.some((issue) => issue.severity === "error") ? "error-row" : row.issues.length ? "warning-row" : ""}><td><input aria-label={`Include row ${row.sourceRow}`} type="checkbox" checked={!row.excluded} onChange={() => toggleExcluded(row.sourceRow)} /></td><td>{row.sourceRow}</td>{previewColumns.map((column) => { const issue = row.issues.find((item) => item.column === column); return <td key={column}>{issue ? <input aria-label={`${column} row ${row.sourceRow}`} className={`cell-${issue.severity}`} value={row[column]} onChange={(event) => updateCell(row.sourceRow, column, event.target.value)} /> : <span>{row[column] || "—"}</span>}</td>; })}<td><ul className="issue-list">{row.issues.map((issue, index) => <li className={issue.severity} key={`${issue.message}-${index}`}>{issue.message}</li>)}</ul></td></tr>)}</tbody></table></div>
+    {step === 2 && <div className="wizard-section review-import"><div><h3>Review and fix data</h3><p>Warnings can be imported. Invalid rows are rejected while valid rows continue.</p></div>
+      <ImportSummaryCards summary={summary} />
+      {summary.failedRows > 0 && <div className="message error-message" role="alert"><strong>{summary.failedRows} invalid row(s) will be rejected.</strong> Valid rows will still import. You can fix, exclude, or download them. <Button compact onClick={() => downloadRejectedRows(rows, fileName)}>Download rejected rows</Button></div>}
+      <div className="pagination-bar"><span>Showing rows {((previewPage - 1) * PREVIEW_PAGE_SIZE + 1).toLocaleString()}–{Math.min(previewPage * PREVIEW_PAGE_SIZE, rows.length).toLocaleString()} of {rows.length.toLocaleString()}</span><div><Button compact disabled={previewPage === 1} onClick={() => setPreviewPage((page) => page - 1)}>Previous</Button><span>Page {previewPage} of {pageCount}</span><Button compact disabled={previewPage === pageCount} onClick={() => setPreviewPage((page) => page + 1)}>Next</Button></div></div>
+      <div className="preview-table-wrap"><table className="preview-table"><thead><tr><th>Include</th><th>Row</th>{previewColumns.map((column) => <th key={column}>{column.replaceAll("_", " ")}</th>)}<th>Issues</th></tr></thead><tbody>{visibleRows.map((row) => <tr key={row.sourceRow} className={row.excluded ? "excluded-row" : row.issues.some((issue) => issue.severity === "error") ? "error-row" : row.issues.length ? "warning-row" : ""}><td><input aria-label={`Include row ${row.sourceRow}`} type="checkbox" checked={!row.excluded} onChange={() => toggleExcluded(row.sourceRow)} /></td><td>{row.sourceRow}</td>{previewColumns.map((column) => { const issue = row.issues.find((item) => item.column === column); return <td key={column}>{issue ? <input aria-label={`${column} row ${row.sourceRow}`} className={`cell-${issue.severity}`} value={row[column]} onChange={(event) => updateCell(row.sourceRow, column, event.target.value)} /> : <span>{row[column] || "—"}{column === "account_name" && row.accountGroupSize > 1 && <small className="grouped-account">Grouped with {row.accountGroupSize.toLocaleString()} contacts</small>}</span>}</td>; })}<td><ul className="issue-list">{row.issues.map((issue, index) => <li className={issue.severity} key={`${issue.message}-${index}`}>{issue.message}</li>)}</ul></td></tr>)}</tbody></table></div>
     </div>}
     {step === 3 && <div className="wizard-section"><div><h3>Assign team</h3><p>Only people assigned as callers will see this campaign in calling and its leaderboard.</p></div>
       <div className="team-owner"><span>Campaign owner</span><strong>{userName(users, details.ownerId)}</strong></div>
       <div className="team-picker-grid"><TeamPicker title="Callers" help="Can access the campaign calling queue and leaderboard." users={users} selected={team.callerIds} onToggle={(id) => toggleTeam("callerIds", id)} /><TeamPicker title="Local sales representatives" help="May receive sales-qualified leads." users={users} selected={team.localRepIds} onToggle={(id) => toggleTeam("localRepIds", id)} /><TeamPicker title="Product SMEs / follow-up" help="Can participate in product and follow-up work." users={users} selected={team.productSmeIds} onToggle={(id) => toggleTeam("productSmeIds", id)} /></div>
     </div>}
     {step === 4 && <div className="wizard-section"><div><h3>Review and save</h3><p>Confirm the setup. The campaign cannot be started from this wizard.</p></div>
-      <div className="final-review"><ReviewGroup title="Campaign details" rows={[["Name", details.name], ["Division", details.division], ["Objective", details.objective || "Not provided"], ["Product / service", details.productFocus || "Not provided"], ["Target customer", details.targetCustomer || "Not provided"], ["Owner", userName(users, details.ownerId)], ["Start date", details.startDate || "Not set"], ["End date", details.endDate || "None"]]} /><ReviewGroup title="Import" rows={[["Accounts", String(analysis.summary.accountsFound)], ["Contacts", String(analysis.summary.contactsFound)], ["Warnings", String(analysis.summary.warnings)], ["Excluded rows", String(analysis.summary.excludedRows)]]} /><ReviewGroup title="Team" rows={[["Assigned callers", String(team.callerIds.length)], ["Local sales reps", String(team.localRepIds.length)], ["SMEs / follow-up", String(team.productSmeIds.length)], ["Current status", "Draft"]]} /></div>
+      <div className="final-review"><ReviewGroup title="Campaign details" rows={[["Name", details.name], ["Division", details.division], ["Objective", details.objective || "Not provided"], ["Product / service", details.productFocus || "Not provided"], ["Target customer", details.targetCustomer || "Not provided"], ["Owner", userName(users, details.ownerId)], ["Start date", details.startDate || "Not set"], ["End date", details.endDate || "None"]]} /><ReviewGroup title="Import" rows={importSummaryRows(summary)} /><ReviewGroup title="Team" rows={[["Assigned callers", String(team.callerIds.length)], ["Local sales reps", String(team.localRepIds.length)], ["SMEs / follow-up", String(team.productSmeIds.length)], ["Current status", "Draft"]]} /></div>
       {saveError && <div className="message error-message" role="alert">{saveError}</div>}
     </div>}
   </Drawer>;
@@ -221,8 +257,56 @@ function CampaignDetailsStep({ details, users, patch }: { details: CampaignSetup
     <div className="locked-status span-2"><strong>Initial status: Draft</strong><p>New campaigns stay locked for callers until an admin approves and activates them.</p></div>
   </div></div>;
 }
-function ImportSummaryCards({ summary }: { summary: ReturnType<typeof analyzeImportRows>["summary"] }) {
-  return <div className="import-summary"><Metric label="Total rows" value={summary.totalRows} /><Metric label="Accounts found" value={summary.accountsFound} /><Metric label="Contacts found" value={summary.contactsFound} /><Metric label="Duplicate accounts merged" value={summary.duplicateAccountsMerged} /><Metric label="Warnings" value={summary.warnings} /><Metric label="Cannot import" value={summary.blockedRows} /></div>;
+function ImportSummaryCards({ summary }: { summary: ImportSummary }) {
+  return <div className="import-summary"><Metric label="Total rows" value={summary.totalRows} /><Metric label="Successful rows" value={summary.successfulRows} /><Metric label="Unique accounts" value={summary.uniqueAccounts} /><Metric label="Contacts found" value={summary.contactsFound} /><Metric label="Accounts consolidated" value={summary.accountsConsolidated} /><Metric label="Existing accounts matched" value={summary.existingAccountsMatched} /><Metric label="Possible duplicate contacts" value={summary.possibleDuplicateContacts} /><Metric label="Warnings" value={summary.warningRows} /><Metric label="Excluded rows" value={summary.excludedRows} /><Metric label="Rows that cannot be imported" value={summary.failedRows} /></div>;
+}
+
+const importStages: ImportStage[] = ["Uploading", "Parsing", "Validating", "Checking contacts/accounts", "Importing", "Finalizing"];
+function ImportProgressPanel({ progress }: { progress: ImportProgress }) {
+  const active = importStages.indexOf(progress.stage);
+  const percent = progress.total ? Math.min(100, Math.round(progress.current / progress.total * 100)) : 0;
+  return <section className="import-progress-panel" aria-live="polite"><ol>{importStages.map((stage, index) => <li key={stage} className={index < active ? "complete" : index === active ? "current" : "pending"}><span>{index < active ? "✓" : index + 1}</span><b>{stage}</b>{index === active && <small>{progress.message}</small>}</li>)}</ol><progress max={100} value={percent} /><strong>{percent}%</strong></section>;
+}
+
+function importSummaryRows(summary: ImportSummary): [string, string][] {
+  return [
+    ["Total rows", summary.totalRows.toLocaleString()], ["Successful rows", summary.successfulRows.toLocaleString()], ["Unique accounts", summary.uniqueAccounts.toLocaleString()],
+    ["Contacts found", summary.contactsFound.toLocaleString()], ["Accounts consolidated", summary.accountsConsolidated.toLocaleString()],
+    ["Existing accounts matched", summary.existingAccountsMatched.toLocaleString()], ["Possible duplicate contacts", summary.possibleDuplicateContacts.toLocaleString()],
+    ["Warnings", summary.warningRows.toLocaleString()], ["Excluded rows", summary.excludedRows.toLocaleString()],
+    ["Rows that cannot be imported", summary.failedRows.toLocaleString()],
+  ];
+}
+
+const IMPORT_RECOVERY_KEY = "bd-campaign-active-import";
+type ImportRecovery = { importId: string; fileName: string; fileSize: number; details: CampaignSetupDetails; team: CampaignSetupTeam };
+function readImportRecovery(): ImportRecovery | null {
+  try { return JSON.parse(localStorage.getItem(IMPORT_RECOVERY_KEY) || "null") as ImportRecovery | null; }
+  catch { return null; }
+}
+function writeImportRecovery(recovery: ImportRecovery) { localStorage.setItem(IMPORT_RECOVERY_KEY, JSON.stringify(recovery)); }
+
+async function importRequest<T = Record<string, unknown>>(payload: object): Promise<T> {
+  const response = await fetch("/api/admin/campaigns/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  const body = await response.json() as T & { error?: string };
+  if (!response.ok) throw new Error(body.error || "The campaign import request failed.");
+  return body;
+}
+
+function readCsvFile(file: File, onProgress: (loaded: number, total: number) => void) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onprogress = (event) => onProgress(event.loaded, event.total || file.size);
+    reader.onerror = () => reject(new Error("The CSV could not be read."));
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.readAsText(file);
+  });
+}
+function formatBytes(value: number) { return value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MB` : `${Math.round(value / 1024).toLocaleString()} KB`; }
+function downloadRejectedRows(rows: ImportRow[], fileName: string) {
+  const url = URL.createObjectURL(new Blob([rejectedRowsCsv(rows)], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url; link.download = `${fileName.replace(/\.csv$/i, "") || "campaign-import"}-rejected.csv`; link.click(); URL.revokeObjectURL(url);
 }
 function TeamPicker({ title, help, users, selected, onToggle }: { title: string; help: string; users: User[]; selected: string[]; onToggle: (id: string) => void }) {
   return <fieldset className="team-picker"><legend>{title}</legend><p>{help}</p>{users.map((user) => <label className="check-row" key={user.id}><input type="checkbox" checked={selected.includes(user.id)} onChange={() => onToggle(user.id)} /><span><strong>{user.name}</strong><small>{user.role}</small></span></label>)}</fieldset>;
@@ -239,7 +323,7 @@ export function Overview({ campaign, accounts, contacts, users, participants, ta
   const participantIds = (type: CampaignParticipant["participationType"]) => new Set(participants.filter((item) => item.campaignId === campaign.id && item.participationType === type).map((item) => item.userId));
   const brief: Record<string, string | string[]> = { Objective: campaign.goal, "Talk Track": campaign.script, "Key Questions": campaign.keyQuestions, Qualification: campaign.qualificationCriteria, "SQL Handoff": campaign.handoffInstructions };
   const metricGroups = [
-    { title: "Campaign size", items: [["Accounts", campaign.accountIds.length, "All Campaign Contacts"], ["Contacts", campaignContacts.length, "All Campaign Contacts"], ["Not Started", statusCount("Not Started"), "Not Started"]] },
+    { title: "Campaign size", items: [["Accounts", campaign.accountCount ?? campaign.accountIds.length, "All Campaign Contacts"], ["Contacts", campaign.contactCount ?? campaignContacts.length, "All Campaign Contacts"], ["Not Started", statusCount("Not Started"), "Not Started"]] },
     { title: "Calling results", items: [["Connected", statusCount("Connected"), "Connected"], ["Not Connected", statusCount("Not Connected"), "Not Connected"], ["Voicemail", statusCount("Voicemail"), "Voicemail"], ["Invalid", statusCount("Invalid"), "Invalid"]] },
     { title: "Follow-up", items: [["Callbacks", statusCount("Callback"), "Callbacks Required"], ["SQLs", sqls.filter((item) => item.campaignId === campaign.id).length, "SQLs Generated"], ["Open Tasks", tasks.filter((item) => item.campaignId === campaign.id && !["Completed", "Cancelled"].includes(item.status)).length, "All Campaign Contacts"]] },
   ] as { title: string; items: [string, number, string][] }[];

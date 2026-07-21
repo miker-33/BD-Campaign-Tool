@@ -34,6 +34,7 @@ export type Campaign = {
   productSme?: ProductSme; lastViewedUpdateAt?: string; description?: string;
   division?: "Mammoth" | "Lynx" | "Stallion" | "Other"; productFocus?: string;
   targetCustomer?: string; endDate?: string; createdBy?: string; createdAt?: string;
+  accountCount?: number; contactCount?: number;
 };
 
 export type Account = {
