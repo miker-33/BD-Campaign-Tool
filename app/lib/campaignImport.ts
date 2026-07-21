@@ -295,7 +295,7 @@ export function matchExistingAccount(row: { accountName: string; website: string
   const rowName = normalizeAccountName(row.accountName);
   const rowDomain = websiteDomain(row.website);
   return candidates.find((candidate) => {
-    const candidateName = candidate.normalizedName || normalizeAccountName(candidate.name);
+    const candidateName = normalizeAccountName(candidate.name) || candidate.normalizedName || "";
     const candidateDomain = candidate.websiteDomain || websiteDomain(candidate.website || "");
     if (rowDomain && candidateDomain && rowDomain !== candidateDomain) return false;
     return candidateName === rowName || Boolean(rowDomain && candidateDomain === rowDomain);
