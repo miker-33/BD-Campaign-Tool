@@ -2,7 +2,7 @@ import { getChatGPTUser } from "../../../../chatgpt-auth";
 import {
   CSV_COLUMNS, IMPORT_CHUNK_SIZE, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ROWS, analyzeImportRows,
   hasContactData, matchExistingAccount, normalize, normalizeAccountName, stableId,
-  websiteDomain, type CampaignImportChunkPayload, type CampaignImportFinalizePayload,
+  websiteDomain, type CampaignImportCheckPayload, type CampaignImportChunkPayload, type CampaignImportFinalizePayload,
   type CampaignImportPayload, type CampaignImportStartPayload, type CsvColumn, type ImportRow,
   type ImportStatus, type ImportSummary,
 } from "../../../../lib/campaignImport";
@@ -41,9 +41,29 @@ export async function POST(request: Request) {
   const { env } = await import("cloudflare:workers");
   if (!env.DB) return Response.json({ error: "Campaign storage is not configured." }, { status: 503 });
   if (payload.action === "start") return startImport(env.DB, payload, authorization);
+  if (payload.action === "check") return checkExistingAccounts(env.DB, payload);
   if (payload.action === "chunk") return importChunk(env.DB, payload, authorization);
   if (payload.action === "finalize") return finalizeImport(env.DB, payload, authorization);
   return Response.json({ error: "Unknown import action." }, { status: 400 });
+}
+
+async function checkExistingAccounts(d1: D1Database, payload: CampaignImportCheckPayload) {
+  if (!Array.isArray(payload.rows) || !payload.rows.length) return Response.json({ error: "A non-empty check batch is required." }, { status: 400 });
+  if (payload.rows.length > IMPORT_CHUNK_SIZE) return Response.json({ error: `Check batches may contain at most ${IMPORT_CHUNK_SIZE} rows.` }, { status: 413 });
+  const sanitized = payload.rows.map((row, index) => sanitizeRow(row, index));
+  const analysis = analyzeImportRows(sanitized);
+  const suppliedAccountKeys = new Map(sanitized.map((row) => [row.sourceRow, safeAccountKey(row)]));
+  for (const row of analysis.rows) row.accountKey = suppliedAccountKeys.get(row.sourceRow) || row.accountKey;
+  const candidates = await findAccountCandidates(d1, analysis.rows);
+  const matchedAccountKeys = new Set<string>();
+  for (const row of analysis.rows) {
+    if (!row.accountKey || row.excluded || row.issues.some((issue) => issue.severity === "error")) continue;
+    if (matchExistingAccount({ accountName: row.account_name, website: row.website }, candidates.map((candidate) => ({
+      id: candidate.id, name: candidate.name, website: candidate.website || undefined,
+      normalizedName: candidate.normalized_name || undefined, websiteDomain: candidate.website_domain || undefined,
+    })))) matchedAccountKeys.add(row.accountKey);
+  }
+  return Response.json({ matchedAccountKeys: [...matchedAccountKeys] });
 }
 
 async function authorize(): Promise<AuthorizedUser | Response> {
@@ -143,15 +163,7 @@ async function importChunk(d1: D1Database, payload: CampaignImportChunkPayload, 
       row.issues.push({ severity: "warning", column: "account_name", message: "Similar account name has conflicting websites; these records will remain separate for review." });
     }
   }
-  const normalizedNames = [...new Set(analysis.rows.map((row) => normalizeAccountName(row.account_name)).filter(Boolean))];
-  const literalNames = [...new Set(analysis.rows.map((row) => normalize(row.account_name)).filter(Boolean))];
-  const domains = [...new Set(analysis.rows.map((row) => websiteDomain(row.website)).filter(Boolean))];
-  const existingAccounts = [
-    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE normalized_name IN", [], normalizedNames),
-    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE lower(trim(name)) IN", [], literalNames),
-    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE website_domain IN", [], domains),
-  ];
-  const accountCandidates = deduplicateById(existingAccounts);
+  const accountCandidates = await findAccountCandidates(d1, analysis.rows);
   const accountIds = new Map<string, { id: string; existing: boolean }>();
   for (const row of analysis.rows) {
     if (row.excluded || row.issues.some((issue) => issue.severity === "error")) continue;
@@ -377,6 +389,17 @@ async function queryByValues<T>(d1: D1Database, sqlBeforeIn: string, fixedBindin
 }
 
 function deduplicateById<T extends { id: string }>(items: T[]) { return [...new Map(items.map((item) => [item.id, item])).values()]; }
+
+async function findAccountCandidates(d1: D1Database, rows: ImportRow[]) {
+  const normalizedNames = [...new Set(rows.map((row) => normalizeAccountName(row.account_name)).filter(Boolean))];
+  const literalNames = [...new Set(rows.map((row) => normalize(row.account_name)).filter(Boolean))];
+  const domains = [...new Set(rows.map((row) => websiteDomain(row.website)).filter(Boolean))];
+  return deduplicateById([
+    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE normalized_name IN", [], normalizedNames),
+    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE lower(trim(name)) IN", [], literalNames),
+    ...await queryByValues<DbAccount>(d1, "SELECT id,name,website,normalized_name,website_domain FROM accounts WHERE website_domain IN", [], domains),
+  ]);
+}
 
 function validateStart(payload: CampaignImportStartPayload) {
   if (!payload || payload.action !== "start" || !payload.details || !payload.team) return "Campaign details and team are required.";

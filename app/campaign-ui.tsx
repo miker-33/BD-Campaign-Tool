@@ -183,6 +183,22 @@ function CampaignSetupWizard({ open, users, currentUser, onClose, onCreated }: {
     : step === 1 ? rows.length > 0
     : step === 2 ? summary.successfulRows > 0 && summary.uniqueAccounts > 0
     : true;
+  async function continueStep() {
+    if (step !== 1) { setStep((value) => value + 1); return; }
+    setSaving(true); setFileError("");
+    try {
+      const matched = new Set<string>();
+      for (let index = 0; index < rows.length; index += IMPORT_CHUNK_SIZE) {
+        const response = await importRequest<{ matchedAccountKeys: string[] }>({ action: "check", rows: rows.slice(index, index + IMPORT_CHUNK_SIZE) });
+        response.matchedAccountKeys.forEach((key) => matched.add(key));
+        setProgress({ stage: "Checking contacts/accounts", current: Math.min(index + IMPORT_CHUNK_SIZE, rows.length), total: rows.length, message: `Checked ${Math.min(index + IMPORT_CHUNK_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} rows against existing accounts` });
+      }
+      setSummary((before) => ({ ...before, existingAccountsMatched: matched.size }));
+      setStep(2);
+    } catch (error) {
+      setFileError(error instanceof Error ? error.message : "Existing accounts could not be checked.");
+    } finally { setSaving(false); }
+  }
   async function save(requestedStatus: "Draft" | "Pending Approval") {
     setSaving(true); setSaveError("");
     try {
@@ -210,7 +226,7 @@ function CampaignSetupWizard({ open, users, currentUser, onClose, onCreated }: {
   const visibleRows = rows.slice((previewPage - 1) * PREVIEW_PAGE_SIZE, previewPage * PREVIEW_PAGE_SIZE);
 
   return <Drawer open={open} wide title="New Campaign" eyebrow="Admin campaign setup" onClose={saving ? () => undefined : onClose} footer={
-    <><Button variant="tertiary" disabled={saving} onClick={onClose}>{step === 0 ? "Cancel" : "Cancel Setup"}</Button>{step > 0 && <Button disabled={saving} onClick={() => setStep((value) => value - 1)}>Back</Button>}{step < 4 ? <Button variant="primary" disabled={!canContinue || saving} onClick={() => setStep((value) => value + 1)}>Continue</Button> : <><Button disabled={saving} onClick={() => save("Draft")}>{saving ? "Saving..." : "Save as Draft"}</Button><Button variant="primary" disabled={saving} onClick={() => save("Pending Approval")}>{saving ? "Saving..." : "Submit for Approval"}</Button></>}</>
+    <><Button variant="tertiary" disabled={saving} onClick={onClose}>{step === 0 ? "Cancel" : "Cancel Setup"}</Button>{step > 0 && <Button disabled={saving} onClick={() => setStep((value) => value - 1)}>Back</Button>}{step < 4 ? <Button variant="primary" disabled={!canContinue || saving} onClick={() => void continueStep()}>{saving && step === 1 ? "Checking..." : "Continue"}</Button> : <><Button disabled={saving} onClick={() => save("Draft")}>{saving ? "Saving..." : "Save as Draft"}</Button><Button variant="primary" disabled={saving} onClick={() => save("Pending Approval")}>{saving ? "Saving..." : "Submit for Approval"}</Button></>}</>
   }>
     <nav className="wizard-progress" aria-label="Campaign setup progress">{wizardSteps.map((label, index) => <button type="button" key={label} className={index === step ? "current" : index < step ? "complete" : ""} disabled={index > step} onClick={() => index < step && setStep(index)}><span>{index < step ? "✓" : index + 1}</span><b>{label}</b></button>)}</nav>
     {progress && <ImportProgressPanel progress={progress} />}

@@ -63,8 +63,9 @@ export type CampaignImportChunkPayload = {
   rows: ImportRow[];
 };
 
+export type CampaignImportCheckPayload = { action: "check"; rows: ImportRow[] };
 export type CampaignImportFinalizePayload = { action: "finalize"; importId: string };
-export type CampaignImportPayload = CampaignImportStartPayload | CampaignImportChunkPayload | CampaignImportFinalizePayload;
+export type CampaignImportPayload = CampaignImportStartPayload | CampaignImportCheckPayload | CampaignImportChunkPayload | CampaignImportFinalizePayload;
 
 export type CampaignImportResult = {
   importId: string;
