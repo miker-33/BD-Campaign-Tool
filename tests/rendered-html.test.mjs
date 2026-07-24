@@ -15,6 +15,11 @@ const REVIEW_ENV={APP_MODE:"review",AUTH_ENABLED:"false",DATA_PROVIDER:"fixtures
 const PRODUCTION_REVIEW_ENV={REVIEW_SITE_URL:"https://bd-campaign-review.example"};
 async function fetchApp(path="/", init={}, origin="http://localhost", env={}) { const workerUrl=new URL("dist/server/index.js",root); workerUrl.searchParams.set("test",`${process.pid}-${Date.now()}-${Math.random()}`); const {default:worker}=await import(workerUrl.href); return worker.fetch(new Request(`${origin}${path}`,init),{ASSETS:{fetch:async()=>new Response("Not found",{status:404})},...env},{waitUntil(){},passThroughOnException(){}}); }
 async function reviewHtml() { const response=await fetchApp("/",{},"https://review.example",REVIEW_ENV); assert.equal(response.status,200); return response.text(); }
+const [campaignEditing, campaignEditRoute, persistedCampaignData] = await Promise.all([
+  readFile(new URL("app/lib/campaignEditing.ts", root), "utf8"),
+  readFile(new URL("app/api/admin/campaigns/[campaignId]/route.ts", root), "utf8"),
+  readFile(new URL("app/lib/persistedCampaignData.ts", root), "utf8"),
+]);
 
 test("1. a Campaign can have one Owner",()=>{assert.match(types,/ParticipationType = "Owner" \| "Caller" \| "Follow-up Assignee"/);assert.equal((fixtures.match(/participationType:"Owner"/g)||[]).length,2)});
 test("2. a Campaign can have multiple Callers",()=>assert.ok((fixtures.match(/participationType:"Caller"/g)||[]).length>=3));
@@ -36,7 +41,7 @@ test("17. SQL Notes are the only required SQL input",()=>{assert.match(workflow,
 test("18. Call Notes prefill editable SQL Notes",()=>{assert.match(app,/function openSql\(\)[\s\S]*setSqlNotes\(note\)[\s\S]*setShowSql\(true\)/);assert.match(campaignUi,/value=\{p\.sqlNotes\} onChange=\{\(event\) => p\.setSqlNotes\(event\.target\.value\)\}/)});
 test("19. SQL priority defaults to Silver",()=>{assert.match(app,/useState<SqlRank>\("Silver"\)/);assert.match(app,/setSqlRank\("Silver"\);setShowSql\(true\)/)});
 test("20. Create SQL contains only SQL Notes and SQL Priority",()=>{const form=campaignUi.slice(campaignUi.indexOf('<Drawer open={p.showSql}'),campaignUi.indexOf("</Drawer>",campaignUi.indexOf('<Drawer open={p.showSql}')));assert.match(form,/SQL Notes/);assert.match(form,/SQL Priority/);assert.doesNotMatch(form,/Opportunity or need|Relevant product|Current supplier|Timing|Agreed next step|Follow-up owner|Required Next Action|Task title|Task type|Assigned user|Due date|Instructions/)});
-test("21. SQL submission assigns the campaign owner and creates no Task",()=>{const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("function toggleParticipation"));assert.match(submit,/assignedUserId:campaign\.ownerId/);assert.match(submit,/additionalNotes:sqlNotes\.trim\(\)/);assert.doesNotMatch(submit,/setTasks|requiredTaskId|FollowUpTask/)});
+test("21. SQL submission assigns the campaign owner and creates no Task",()=>{const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("async function saveCampaignEdit"));assert.match(submit,/assignedUserId:campaign\.ownerId/);assert.match(submit,/additionalNotes:sqlNotes\.trim\(\)/);assert.doesNotMatch(submit,/setTasks|requiredTaskId|FollowUpTask/)});
 test("22. follow-up Tasks remain available as a separate workflow",()=>{assert.match(app,/function Tasks/);assert.match(app,/tasks\.filter/)});
 test("23. SQL Notes remain visible in the SQL Generated list and detail",()=>{assert.match(campaignUi,/quickView === "SQLs Generated" && <th>SQL Notes<\/th>/);assert.match(campaignUi,/className="sql-notes-cell"/);assert.match(campaignUi,/item\.additionalNotes \|\| item\.opportunityNeed/)});
 test("24. Campaign Updates appear on the Campaign page",()=>{assert.match(app,/Campaign Updates/);assert.match(app,/Pinned Campaign Updates/)});
@@ -47,7 +52,7 @@ test("28. duplicate records are flagged without merging",()=>{assert.match(sales
 test("29. Review mode only accesses fixture data",async()=>{const html=await reviewHtml();assert.match(html,/Prairie Fleet Renewal/);assert.doesNotMatch(html,/Quarry Fleet Expansion/);assert.match(fixtures,/prefix/)});
 test("30. Review mode performs no external API writes",()=>{assert.match(app,/Calls and external updates are simulated/);assert.match(salesforce,/Salesforce is not connected in Phase 1/)});
 test("31. production authentication remains protected",async()=>{const response=await fetchApp("/");assert.equal(response.status,307);assert.equal(new URL(response.headers.get("location")).pathname,"/signin-with-chatgpt");assert.match(auth,/requireChatGPTUser/);assert.match(routeAccess,/return "production"/)});
-test("32. existing Campaign and calling functionality still works",async()=>{const html=await reviewHtml();assert.match(html,/Campaigns/);assert.match(html,/Caller leaderboard/);assert.match(app,/This campaign is not ready to start yet/);assert.match(app,/Complete · Connected/)});
+test("32. existing Campaign and calling functionality still works",async()=>{const html=await reviewHtml();assert.match(html,/Campaigns/);assert.match(html,/Caller leaderboard/);assert.match(app,/campaignReadiness\(campaign,participants,contacts\)/);assert.match(app,/Complete · Connected/)});
 
 test("migration is additive and includes all Phase 1 tables",()=>{for(const table of ["campaignParticipants","tasks","scheduledCallbacks","campaignUpdates","recordAssignments","duplicateFlags","accounts","contacts"])assert.match(schema,new RegExp(`export const ${table}`));assert.doesNotMatch(schema,/drop|delete/i)});
 
@@ -76,7 +81,7 @@ test("multiple Accounts can be assigned, reassigned and cleared",()=>{assert.mat
 test("Caller can edit only assigned calling fields and cannot change Caller",()=>{assert.match(workflow,/isCampaignCaller\(user\.id/);assert.match(workflow,/inheritedCallerId\(contact, campaign\.id, assignments\) === user\.id/);assert.match(gridSource,/disabled=\{!editable/);assert.match(gridSource,/manager\?<button className="assignment-link"/)});
 test("Follow-up Assignee needs explicit Caller participation to edit",()=>{const permissions=workflow.slice(workflow.indexOf("export function canEditCallingFields"),workflow.indexOf("export function assignAccountsToCaller"));assert.match(permissions,/isCampaignCaller/);assert.doesNotMatch(permissions,/Follow-up Assignee/)});
 test("Callback Required and Call Status remain synchronized",()=>{assert.match(app,/callbackRequired:true,callStatus:"Callback"/);assert.match(app,/callbackRequired:false,callStatus:latest\?callStatusFromResult/);assert.match(workflow,/return "Callback"/)});
-test("SQL Status is derived read-only and SQL creation does not require Tasks",()=>{assert.match(workflow,/sqlStatusForContact/);assert.match(gridSource,/sql-status-link/);assert.doesNotMatch(gridSource,/onSqlStatusChange/);const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("function toggleParticipation"));assert.doesNotMatch(submit,/requiredTaskId|setTasks/);assert.match(workflow,/sql\.additionalNotes\?\.trim\(\)/)});
+test("SQL Status is derived read-only and SQL creation does not require Tasks",()=>{assert.match(workflow,/sqlStatusForContact/);assert.match(gridSource,/sql-status-link/);assert.doesNotMatch(gridSource,/onSqlStatusChange/);const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("async function saveCampaignEdit"));assert.doesNotMatch(submit,/requiredTaskId|setTasks/);assert.match(workflow,/sql\.additionalNotes\?\.trim\(\)/)});
 test("grid and Calling use the same assignment, state and callback records",()=>{assert.match(app,/setGridStatus/);assert.match(app,/setGridCallback/);assert.match(app,/effectiveCallStatus\(contactStates\.find/);assert.match(app,/function logCall[\s\S]*updateContactState\(contact\.id/);assert.match(app,/function scheduleCallback[\s\S]*callbackRequired:true/)});
 test("Open in Calling selects the existing Account and Contact",()=>{assert.match(app,/function openContactInCalling/);assert.match(app,/setAccountIndex/);assert.match(app,/setContactId\(id\)/);assert.match(gridSource,/Open in Calling/)});
 test("mass assignment confirms scope and reports results",()=>{assert.match(gridSource,/Assign \$\{ids\.length\} Accounts and \$\{contactCount\} Contacts/);for(const label of ["Accounts updated","Contacts updated","errors","skipped"])assert.match(gridSource,new RegExp(label))});
@@ -102,10 +107,70 @@ test("review managers can use the direct Calling route without a caller assignme
 test("review role switching and reset use only local component state",()=>{assert.match(app,/Review as/);assert.match(app,/reviewUserId/);assert.match(app,/Reset Review Data/);assert.match(app,/function resetReviewData/);assert.match(app,/setReviewUserId/);assert.doesNotMatch(reviewDataSource,/fetch\(|process\.env|DB\./)});
 test("review permissions are driven by the shared current-user checks",()=>{assert.match(app,/currentUser=reviewMode\?/);assert.match(app,/isCampaignOwnerOrAdmin\(currentUser,campaign\)/);assert.match(app,/canEditCallingFields/);assert.match(reviewDataSource,/REVIEW_OWNER_ID/);assert.match(reviewDataSource,/review-user-caller-1/);assert.match(reviewDataSource,/review-user-followup-1/)});
 test("review fixtures cover roles, campaigns, SQL priorities, tasks and callbacks",()=>{for(const value of ["Review Admin","Campaign Owner","Caller One","Caller Two","Follow-up Assignee","Draft","Approved","Active","Completed","Gold","Silver","Bronze","Prepare quote","Schedule site visit"])assert.match(`${reviewDataSource}\n${fixtures}`,new RegExp(value));for(const status of ["Scheduled","Available to Call","Completed","Rescheduled"])assert.match(fixtures,new RegExp(`status:\"${status}\"`))});
-test("review data may retain old task links while new SQLs do not create one",()=>{assert.match(reviewDataSource,/requiredTaskId: "review-task-gold"/);assert.match(reviewDataSource,/requiredTaskId: "review-task-bronze"/);assert.match(campaignUi,/>Save SQL<\/Button>/);const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("function toggleParticipation"));assert.doesNotMatch(submit,/requiredTaskId|setTasks/)});
+test("review data may retain old task links while new SQLs do not create one",()=>{assert.match(reviewDataSource,/requiredTaskId: "review-task-gold"/);assert.match(reviewDataSource,/requiredTaskId: "review-task-bronze"/);assert.match(campaignUi,/>Save SQL<\/Button>/);const submit=app.slice(app.indexOf("function submitSql"),app.indexOf("async function saveCampaignEdit"));assert.doesNotMatch(submit,/requiredTaskId|setTasks/)});
 test("SQL drawer focus management is stable across controlled input updates",()=>{assert.match(campaignUi,/const onCloseRef = useRef\(onClose\)/);assert.match(campaignUi,/\}, \[open\]\);/);const form=campaignUi.slice(campaignUi.indexOf('<Drawer open={p.showSql}'),campaignUi.indexOf("</Drawer>",campaignUi.indexOf('<Drawer open={p.showSql}')));assert.doesNotMatch(form,/key=\{p\.sqlNotes\}|autoFocus/)});
 test("review integrations are disabled adapters",()=>{assert.match(servicesSource,/reviewServices/);assert.match(servicesSource,/externalWritesEnabled: false/);assert.match(servicesSource,/kind: "simulated"/);assert.match(servicesSource,/kind: "disabled-mock"/);assert.match(workerSource,/Review configuration contains a prohibited production binding/)});
 test("review configuration cannot weaken production configuration",()=>{assert.match(runtimeConfig,/Production authentication cannot be disabled/);assert.match(runtimeConfig,/Production cannot use review fixtures/);assert.match(runtimeConfig,/Review mode cannot enable authentication/);assert.match(runtimeConfig,/Review mode cannot enable external writes/);assert.match(appEntry,/requireChatGPTUser\(pathname\)/)});
 test("review and production render the same CampaignApp",()=>{assert.equal((appEntry.match(/<CampaignApp/g)||[]).length,2);assert.match(appEntry,/reviewServices/);assert.match(appEntry,/productionServices/);assert.match(app,/reviewMode&&/)});
 test("review mode refuses production bindings and secrets",async()=>{const response=await fetchApp("/",{},"https://review.example",{...REVIEW_ENV,DB:{prepare(){throw new Error("must not initialize")}}});assert.equal(response.status,503);assert.match(await response.text(),/prohibited production binding/)});
 test("production never renders review controls or fixtures for anonymous users",async()=>{const response=await fetchApp("/");assert.equal(response.status,307);assert.equal(new URL(response.headers.get("location")).pathname,"/signin-with-chatgpt");assert.doesNotMatch(auth,/reviewMode|reviewData/)});
+
+test("System Admins can open a populated campaign edit form",async()=>{
+  const response=await fetchApp("/campaigns/review-campaign-1",{},"https://review.example",REVIEW_ENV);
+  const html=await response.text();
+  assert.match(html,/Edit campaign/);
+  assert.match(campaignUi,/currentUser\.role === "System Admin" && <Button/);
+  for(const mapping of [
+    /name: campaign\.name/, /description: campaign\.description \?\? campaign\.summary/,
+    /objective: campaign\.goal/, /targetMarket: campaign\.targetMarket/,
+    /status: campaign\.status/, /ownerId: campaign\.ownerId/,
+    /instructions: campaign\.script\.join/, /launchNotes: campaign\.launchNotes/,
+  ]) assert.match(campaignEditing,mapping);
+});
+
+test("campaign edits validate dates, warn on unsaved changes, and offer Save changes and Cancel",()=>{
+  assert.match(campaignEditing,/End date cannot be before the start date/);
+  assert.match(campaignUi,/beforeunload/);
+  assert.match(campaignUi,/Discard unsaved campaign changes/);
+  assert.match(campaignUi,/Save changes/);
+  assert.match(campaignUi,/>Cancel<\/Button>/);
+});
+
+test("non-admin campaign editing is blocked in both UI and backend",()=>{
+  assert.match(campaignUi,/currentUser\.role === "System Admin"/);
+  assert.match(app,/if\(currentUser\.role!=="System Admin"\)throw new Error/);
+  assert.match(campaignEditRoute,/currentUser\.role !== "System Admin"/);
+  assert.match(campaignEditRoute,/Only System Admin users can edit campaigns/);
+});
+
+test("campaign edits update the existing record and preserve workflow history",()=>{
+  assert.match(campaignEditRoute,/UPDATE campaigns SET/);
+  assert.match(campaignEditRoute,/campaignId, updated\.name/);
+  assert.doesNotMatch(campaignEditRoute,/DELETE FROM campaigns|campaignId\s*=\s*crypto\.randomUUID/);
+  assert.doesNotMatch(campaignEditRoute,/(DELETE|UPDATE) (accounts|contacts|call_activities|sqls|tasks|campaign_updates|record_assignments)/i);
+  const saveSource=app.slice(app.indexOf("async function saveCampaignEdit"),app.indexOf("function resetReviewData"));
+  assert.match(saveSource,/setCampaigns/);
+  assert.match(saveSource,/setParticipants/);
+  assert.doesNotMatch(saveSource,/setAccounts|setContacts|setLogs|setSqls|setTasks|setUpdates|setAssignments|setContactStates|setAuditEvents/);
+});
+
+test("saved campaign fields are loaded again from durable storage",()=>{
+  for(const field of [
+    "target_market", "product_sme_name", "product_sme_title", "product_sme_phone",
+    "product_sme_email", "product_sme_availability", "product_sme_preferred_contact_method",
+    "product_sme_notes",
+  ]) assert.match(persistedCampaignData,new RegExp(field));
+  assert.match(persistedCampaignData,/targetMarket: row\.target_market/);
+  assert.match(persistedCampaignData,/campaignReadinessFromCounts/);
+});
+
+test("campaign readiness is automatic and exposes concrete lock reasons",()=>{
+  assert.doesNotMatch(`${app}\n${campaignUi}`,/Check readiness/i);
+  for(const reason of [
+    "Campaign is still", "Start date has not arrived", "No callers are assigned",
+    "No contacts are available", "Market or target audience is missing",
+  ]) assert.match(workflow,new RegExp(reason));
+  assert.match(campaignUi,/campaignReadiness\(campaign, participants, contacts\)/);
+  assert.match(campaignUi,/readiness\.ready && <Button variant="primary" onClick=\{onStart\}>Enter calling workflow/);
+  assert.match(campaignEditRoute,/campaignReadinessFromCounts/);
+});

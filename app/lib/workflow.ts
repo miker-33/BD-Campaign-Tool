@@ -2,6 +2,45 @@ import type { AuditEvent, AuditSource, CallResult, CallStatus, Campaign, Campaig
 
 export const callStatuses: CallStatus[] = ["Not Started", "Connected", "Not Connected", "Voicemail", "Callback", "Invalid"];
 
+export type CampaignReadiness = { ready: boolean; reasons: string[] };
+
+export function campaignReadinessFromCounts(
+  campaign: Campaign,
+  callerCount: number,
+  contactCount: number,
+  today = new Date().toISOString().slice(0, 10),
+): CampaignReadiness {
+  const reasons: string[] = [];
+  if (campaign.status === "Draft" || campaign.status === "Pending Approval") {
+    reasons.push(`Campaign is still ${campaign.status}.`);
+  } else if (!["Approved", "Active"].includes(campaign.status)) {
+    reasons.push(`Campaign is ${campaign.status}.`);
+  }
+  const launchDate = campaign.expectedStartDate || campaign.startDate || "";
+  if (launchDate && launchDate > today) reasons.push(`Start date has not arrived (${launchDate}).`);
+  if (!campaign.name.trim()) reasons.push("Campaign name is missing.");
+  if (!campaign.targetMarket.trim()) reasons.push("Market or target audience is missing.");
+  if (!campaign.ownerId) reasons.push("Campaign owner is missing.");
+  if (callerCount < 1) reasons.push("No callers are assigned.");
+  if (contactCount < 1) reasons.push("No contacts are available.");
+  return { ready: reasons.length === 0, reasons };
+}
+
+export function campaignReadiness(
+  campaign: Campaign,
+  participants: CampaignParticipant[],
+  contacts: Contact[],
+  today?: string,
+) {
+  const callerCount = participants.filter((item) =>
+    item.campaignId === campaign.id && item.participationType === "Caller" && item.active
+  ).length;
+  const contactCount = campaign.contactIds
+    ? campaign.contactIds.filter((id) => contacts.some((contact) => contact.id === id)).length
+    : contacts.filter((contact) => campaign.accountIds.includes(contact.accountId)).length;
+  return campaignReadinessFromCounts(campaign, callerCount, contactCount, today);
+}
+
 export function mapCallStatus(value: string): CallStatus {
   const normalized = value.toLowerCase();
   if (["connected"].includes(normalized)) return "Connected";
