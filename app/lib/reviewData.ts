@@ -43,8 +43,8 @@ export function createReviewData() {
 
   const sqlTemplate = data.salesQualifiedLeads[0];
   const extraSqls: SalesQualifiedLead[] = [
-    { ...sqlTemplate, id: "review-sql-gold", rank: "Gold", status: "Qualified", assignedUserId: "review-user-followup-1", requiredTaskId: "review-task-gold", opportunityNeed: "Immediate replacement due to uptime risk" },
-    { ...sqlTemplate, id: "review-sql-bronze", rank: "Bronze", status: "Nurture", assignedUserId: REVIEW_OWNER_ID, requiredTaskId: "review-task-bronze", opportunityNeed: "Early planning for next season" },
+    { ...sqlTemplate, id: "review-sql-gold", rank: "Gold", status: "Qualified", assignedUserId: "review-user-followup-1", requiredTaskId: "review-task-gold", opportunityNeed: "Immediate replacement due to uptime risk", additionalNotes: "Immediate replacement needed because of uptime risk. Customer wants a comparable wheel loader and current supplier alternatives. Quote and meeting are the agreed next steps." },
+    { ...sqlTemplate, id: "review-sql-bronze", rank: "Bronze", status: "Nurture", assignedUserId: REVIEW_OWNER_ID, requiredTaskId: "review-task-bronze", opportunityNeed: "Early planning for next season", additionalNotes: "Early planning for next season. Product and supplier options are still open. Reconnect after the site visit to confirm timing and requirements." },
   ];
   data.salesQualifiedLeads.push(...extraSqls);
   return data;

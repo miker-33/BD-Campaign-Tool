@@ -1,4 +1,4 @@
-import type { AuditEvent, AuditSource, CallResult, CallStatus, Campaign, CampaignContactState, CampaignParticipant, Contact, FollowUpTask, RecordAssignment, SalesQualifiedLead, ScheduledCallback, SqlRank, User } from "./campaignTypes";
+import type { AuditEvent, AuditSource, CallResult, CallStatus, Campaign, CampaignContactState, CampaignParticipant, Contact, RecordAssignment, SalesQualifiedLead, ScheduledCallback, User } from "./campaignTypes";
 
 export const callStatuses: CallStatus[] = ["Not Started", "Connected", "Not Connected", "Voicemail", "Callback", "Invalid"];
 
@@ -96,28 +96,6 @@ export function campaignCallers(campaignId: string, participants: CampaignPartic
   return users.filter((user) => ids.has(user.id));
 }
 
-export function suggestedSqlDueDate(rank: SqlRank, from = new Date()) {
-  const due = new Date(from);
-  if (rank === "Gold") {
-    let added = 0;
-    while (added < 2) { due.setDate(due.getDate() + 1); if (![0, 6].includes(due.getDay())) added += 1; }
-  } else due.setDate(due.getDate() + (rank === "Silver" ? 7 : 30));
-  return due.toISOString().slice(0, 10);
-}
-
-export function suggestedSqlAssignee(campaign: Campaign, selectedAssigneeId: string | undefined, accountOwnerId: string | undefined, contactOwnerId: string | undefined) {
-  return selectedAssigneeId || accountOwnerId || contactOwnerId || campaign.ownerId;
-}
-
-export function validRequiredTask(task: Partial<FollowUpTask>) {
-  return Boolean(task.title?.trim() && task.assignedUserId && task.dueDate && task.taskType && task.description?.trim());
-}
-
-export function canSubmitSql(sql: Partial<SalesQualifiedLead>, task: Partial<FollowUpTask>) {
-  return Boolean(sql.opportunityNeed?.trim() && sql.relevantProduct?.trim() && sql.timing?.trim() && sql.agreedNextStep?.trim() && sql.assignedUserId && validRequiredTask(task));
-}
-
-export function sqlsWithoutTasks(sqls: SalesQualifiedLead[], tasks: FollowUpTask[]) {
-  const taskIds = new Set(tasks.map((task) => task.id));
-  return sqls.filter((sql) => !sql.requiredTaskId || !taskIds.has(sql.requiredTaskId));
+export function canSubmitSql(sql: Pick<Partial<SalesQualifiedLead>, "additionalNotes">) {
+  return Boolean(sql.additionalNotes?.trim());
 }

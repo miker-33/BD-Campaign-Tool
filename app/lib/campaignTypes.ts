@@ -80,8 +80,8 @@ export type ScheduledCallback = {
 
 export type SalesQualifiedLead = {
   id: string; campaignId: string; accountId: string; contactId: string; createdByUserId: string;
-  assignedUserId: string; opportunityNeed: string; relevantProduct: string; currentSupplier?: string;
-  timing: string; agreedNextStep: string; rank: SqlRank; status?: string; additionalNotes: string; requiredTaskId: string; createdAt: string;
+  assignedUserId: string; opportunityNeed?: string; relevantProduct?: string; currentSupplier?: string;
+  timing?: string; agreedNextStep?: string; rank: SqlRank; status?: string; additionalNotes: string; requiredTaskId?: string; createdAt: string;
 };
 
 export type CampaignContactState = {

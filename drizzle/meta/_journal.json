@@ -29,6 +29,13 @@
       "when": 1784637840466,
       "tag": "0003_cloudy_the_order",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1784898090224,
+      "tag": "0004_panoramic_rockslide",
+      "breakpoints": true
     }
   ]
 }
