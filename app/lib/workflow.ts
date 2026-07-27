@@ -1,6 +1,11 @@
-import type { AuditEvent, AuditSource, CallResult, CallStatus, Campaign, CampaignContactState, CampaignParticipant, Contact, RecordAssignment, SalesQualifiedLead, ScheduledCallback, User } from "./campaignTypes";
+import type { AuditEvent, AuditSource, CallLog, CallResult, Campaign, CampaignContactState, CampaignOutcome, CampaignParticipant, Contact, PhoneType, RecordAssignment, SalesQualifiedLead, SqlRank, User } from "./campaignTypes";
 
-export const callStatuses: CallStatus[] = ["Not Started", "Connected", "Not Connected", "Voicemail", "Callback", "Invalid"];
+export const campaignOutcomes: CampaignOutcome[] = [
+  "Not Called", "Not Connected", "Voicemail", "Connected",
+  "SQL · Bronze", "SQL · Silver", "SQL · Gold",
+  "Invalid Number", "No Action Required",
+];
+export const callResults: CallResult[] = ["Connected", "Not Connected", "Voicemail", "Invalid Number", "No Action Required"];
 
 export type CampaignReadiness = { ready: boolean; reasons: string[] };
 
@@ -41,17 +46,66 @@ export function campaignReadiness(
   return campaignReadinessFromCounts(campaign, callerCount, contactCount, today);
 }
 
-export function mapCallStatus(value: string): CallStatus {
-  const normalized = value.toLowerCase();
-  if (["connected"].includes(normalized)) return "Connected";
-  if (["voicemail"].includes(normalized)) return "Voicemail";
-  if (["callback", "callback scheduled", "callback due"].includes(normalized)) return "Callback";
-  if (["invalid", "invalid number", "unavailable"].includes(normalized)) return "Invalid";
-  if (["not connected", "attempted", "no answer", "skipped"].includes(normalized)) return "Not Connected";
-  return "Not Started";
+const outcomeRank: Record<CampaignOutcome, number> = {
+  "Not Called": 0,
+  "Not Connected": 1,
+  "Voicemail": 2,
+  "Connected": 3,
+  "SQL · Bronze": 4,
+  "SQL · Silver": 5,
+  "SQL · Gold": 6,
+  "Invalid Number": 7,
+  "No Action Required": 7,
+};
+
+export function sqlOutcome(rank: SqlRank): CampaignOutcome {
+  return `SQL · ${rank}` as CampaignOutcome;
 }
 
-export function callStatusFromResult(result: CallResult): CallStatus { return mapCallStatus(result); }
+export function isSqlOutcome(outcome: CampaignOutcome): boolean {
+  return outcome.startsWith("SQL · ");
+}
+
+/** Determine whether a new attempt upgrades the durable campaign result. */
+export function campaignOutcomeAfterCall(existing: CampaignOutcome, result: CallResult): CampaignOutcome {
+  if (isSqlOutcome(existing)) return existing;
+  if (existing === "Invalid Number" || existing === "No Action Required") return existing;
+  return outcomeRank[result] >= outcomeRank[existing] ? result : existing;
+}
+
+/** SQL rank can only be introduced or upgraded by a successful SQL operation. */
+export function campaignOutcomeAfterSql(existing: CampaignOutcome, rank: SqlRank): CampaignOutcome {
+  const incoming = sqlOutcome(rank);
+  if (!isSqlOutcome(existing)) return incoming;
+  return outcomeRank[incoming] > outcomeRank[existing] ? incoming : existing;
+}
+
+export function reopenCampaignContact(): CampaignOutcome {
+  return "Not Called";
+}
+
+export function hasUnsavedCallChanges(input: { selectedOutcome?: CallResult; note: string; callbackRequired: boolean; initialCallbackRequired: boolean }) {
+  return Boolean(input.selectedOutcome || input.note.trim() || input.callbackRequired !== input.initialCallbackRequired);
+}
+
+export function prepareCallSave(input: {
+  id: string; campaignId: string; accountId: string; contactId: string; userId: string;
+  phoneType: PhoneType; phoneNumber: string; result: CallResult; note: string;
+  callbackRequired: boolean; timestamp: string; existingOutcome: CampaignOutcome; advance: boolean;
+}) {
+  const callLog: CallLog = {
+    id: input.id, campaignId: input.campaignId, accountId: input.accountId,
+    contactId: input.contactId, userId: input.userId, phoneType: input.phoneType,
+    phoneNumber: input.phoneNumber, result: input.result, note: input.note.trim(),
+    callbackRequired: input.callbackRequired, timestamp: input.timestamp,
+  };
+  return {
+    callLogs: [callLog],
+    campaignOutcome: campaignOutcomeAfterCall(input.existingOutcome, input.result),
+    callbackRequired: input.callbackRequired,
+    advance: input.advance,
+  };
+}
 
 export function accountAssigneeId(assignments: RecordAssignment[], campaignId: string, accountId: string) {
   return assignments.find((item) => item.campaignId === campaignId && item.recordType === "Account" && item.recordId === accountId)?.userId;
@@ -82,9 +136,8 @@ export function assignAccountsToCaller(assignments: RecordAssignment[], campaign
   return [...retained, ...accountIds.map((recordId, index) => ({id:`assignment-${timestamp}-${index}`,campaignId,recordType:"Account" as const,recordId,userId:callerId,assignedAt:timestamp,assignedByUserId}))];
 }
 
-export function effectiveCallStatus(state: CampaignContactState | undefined, callback: ScheduledCallback | undefined, now = new Date()): CallStatus {
-  if (callback && ["Scheduled", "Available to Call"].includes(effectiveCallbackStatus(callback, now))) return "Callback";
-  return state?.callStatus ?? "Not Started";
+export function effectiveCampaignOutcome(state: CampaignContactState | undefined): CampaignOutcome {
+  return state?.campaignOutcome ?? "Not Called";
 }
 
 export function sqlStatusForContact(sqls: SalesQualifiedLead[], contactId: string) {
@@ -106,27 +159,19 @@ export function assignmentAuditEvents(campaignId:string, accountIds:string[], co
 
 export const todayIso = () => new Date().toISOString().slice(0, 10);
 
-export function effectiveCallbackStatus(callback: ScheduledCallback | undefined, now = new Date()): ScheduledCallback["status"] {
-  if (!callback) return "Cancelled";
-  if (!['Scheduled', 'Available to Call'].includes(callback.status)) return callback.status;
-  const due = new Date(`${callback.callbackDate}T${callback.callbackTime || '00:00'}:00`);
-  return due <= now ? "Available to Call" : "Scheduled";
+export function isInNormalCallingQueue(state: CampaignContactState | undefined): boolean {
+  const outcome = effectiveCampaignOutcome(state);
+  return Boolean(state?.callbackRequired) || ["Not Called", "Not Connected", "Voicemail"].includes(outcome);
 }
 
-export function callbackIsOverdue(callback: ScheduledCallback, now = new Date()) {
-  if (effectiveCallbackStatus(callback, now) !== "Available to Call") return false;
-  return callback.callbackDate < now.toISOString().slice(0, 10);
-}
-
-export function contactsAvailableToCaller(contacts: Contact[], callbacks: ScheduledCallback[], callerId: string, now = new Date(), assignments: RecordAssignment[] = [], campaignId?: string) {
+export function contactsAvailableToCaller(contacts: Contact[], states: CampaignContactState[], callerId: string, assignments: RecordAssignment[] = [], campaignId?: string) {
   return [...contacts].filter((contact) => {
     if (campaignId && inheritedCallerId(contact, campaignId, assignments) !== callerId) return false;
-    const pending = callbacks.find((callback) => callback.contactId === contact.id && ["Scheduled", "Available to Call"].includes(callback.status));
-    return !pending || (pending.assignedCallerId === callerId && effectiveCallbackStatus(pending, now) === "Available to Call");
+    return isInNormalCallingQueue(states.find((item) => item.contactId === contact.id && (!campaignId || item.campaignId === campaignId)));
   }).sort((a, b) => {
-    const aDue = callbacks.some((callback) => callback.contactId === a.id && callback.assignedCallerId === callerId && effectiveCallbackStatus(callback, now) === "Available to Call");
-    const bDue = callbacks.some((callback) => callback.contactId === b.id && callback.assignedCallerId === callerId && effectiveCallbackStatus(callback, now) === "Available to Call");
-    return Number(bDue) - Number(aDue);
+    const aCallback = states.some((state) => state.contactId === a.id && state.callbackRequired);
+    const bCallback = states.some((state) => state.contactId === b.id && state.callbackRequired);
+    return Number(bCallback) - Number(aCallback);
   });
 }
 

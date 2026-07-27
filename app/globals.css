@@ -181,8 +181,10 @@ label { display: grid; align-content: start; gap: 6px; color: #34434d; font-size
 .status-badge { display: inline-flex; width: fit-content; min-height: 25px; align-items: center; border-radius: 999px; background: #e8edf0; padding: 3px 8px; color: #43515c; font-size: 11px; font-weight: 850; line-height: 1.1; white-space: nowrap; }
 .badge-ready, .badge-active, .badge-connected, .badge-completed, .badge-synced, .badge-available-to-call, .badge-assigned { background: #dff2e5; color: #17643a; }
 .badge-locked, .badge-overdue, .badge-cancelled, .badge-possible-duplicate, .badge-invalid, .badge-invalid-number, .badge-unassigned { background: #f7e1db; color: #8a3e29; }
-.badge-scheduled, .badge-in-progress, .badge-ready-to-sync, .badge-pinned, .badge-callback, .badge-voicemail { background: #fff0c9; color: #78520e; }
-.badge-local-only, .badge-not-connected, .badge-rescheduled, .badge-new, .badge-general-update, .badge-calling-guidance, .badge-sme-answer, .badge-question, .badge-product-information { background: #e7eef4; color: #3c5368; }
+.badge-in-progress, .badge-ready-to-sync, .badge-pinned, .badge-callback-required, .badge-voicemail { background: #fff0c9; color: #78520e; }
+.badge-local-only, .badge-not-called, .badge-not-connected, .badge-new, .badge-general-update, .badge-calling-guidance, .badge-sme-answer, .badge-question, .badge-product-information { background: #e7eef4; color: #3c5368; }
+.status-badge[class*="badge-sql-"] { background: #e2f3e7; color: #235c36; }
+.badge-invalid-number, .badge-no-action-required { background: #f9e1dc; color: #842d22; }
 .readiness-message, .danger-message, .demo-safety-note, .callback-return, .assignment-result { border: 1px solid #e4bd72; border-radius: var(--radius); background: #fff8e8; padding: 11px 13px; }
 .readiness-message p, .danger-message p, .demo-safety-note p, .callback-return p { margin: 3px 0 0; }
 .readiness-message ul { margin: 6px 0 0; padding-left: 20px; }
@@ -316,11 +318,12 @@ legend { padding: 0 5px; font-size: 12px; font-weight: 850; }
 .callback-list > article { display: grid; grid-template-columns: 145px minmax(260px, 1fr) 190px auto; align-items: center; gap: 15px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; padding: 14px; }
 .callback-list h3, .callback-list p { margin-bottom: 4px; }
 .callback-list small { color: var(--text-muted); }
-.callback-time, .callback-owner { display: grid; gap: 3px; }
-.callback-time strong { font-size: 1rem; }
-.callback-time > span, .callback-owner > span { color: var(--text-muted); font-size: 12px; }
-.overdue-card { border-color: #df9c88 !important; box-shadow: inset 3px 0 var(--danger); }
-.available-card { border-color: #8fc1a2 !important; box-shadow: inset 3px 0 var(--success); }
+.call-outcome-picker { border: 0; padding: 0; margin: 0; }
+.call-outcome-picker legend { font-weight: 750; margin-bottom: 10px; }
+.call-outcome-picker .button.selected { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 28%, transparent); border-color: var(--primary); transform: translateY(-1px); }
+.callback-required-control { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-soft); }
+.call-save-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.callback-table td { vertical-align: top; }
 
 .pinned-updates { border: 1px solid #dfc687; border-radius: var(--radius); background: #fffaf0; padding: 16px; }
 .pinned-updates .history-list { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }

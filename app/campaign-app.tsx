@@ -1,262 +1,275 @@
-// @ts-nocheck -- This controller retains legacy inline screen implementations below the typed active UI.
 "use client";
-/* eslint-disable react-hooks/purity, react-hooks/set-state-in-effect, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars, @typescript-eslint/no-unused-expressions -- legacy inline screens remain temporarily below the stateful application controller; active UI lives in campaign-ui.tsx */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Account, AuditEvent, AuditSource, CallLog, CallResult, CallStatus, Campaign, CampaignContactState, CampaignData, CampaignParticipant, CampaignStatus, CampaignUpdate, Contact, FollowUpTask, PhoneType, RecordAssignment, SalesQualifiedLead, ScheduledCallback, SqlRank, TaskPriority, TaskStatus, TaskType, UpdateCategory, User } from "./lib/campaignTypes";
-import { contactName } from "./lib/campaignTypes";
+import type {
+  Account, AuditEvent, AuditSource, CallLog, CallResult, Campaign, CampaignContactState,
+  CampaignData, CampaignOutcome, CampaignParticipant, Contact, PhoneType,
+  SalesQualifiedLead, SqlRank, User,
+} from "./lib/campaignTypes";
 import { productionServices, type AppServices } from "./lib/appServices";
 import type { CampaignImportResult } from "./lib/campaignImport";
 import { applyCampaignEdit, participantsForCampaignEdit, type CampaignEditDraft } from "./lib/campaignEditing";
-import { accountAssigneeId, assignAccountsToCaller, assignmentAuditEvents, callbackIsOverdue, callStatusFromResult, callStatuses, campaignCallers, campaignReadiness, canEditCallingFields, canManageAccountAssignments, canSubmitSql, contactsAvailableToCaller, createAuditEvent, effectiveCallbackStatus, effectiveCallStatus, inheritedCallerId, isCampaignOwnerOrAdmin, sqlStatusForContact } from "./lib/workflow";
-import { createTelLink } from "./lib/integrations";
 import {
-  Callbacks as CallbacksView,
-  Calling as CallingView,
-  CampaignContactsGrid as CampaignContactsGridView,
-  Campaigns as CampaignsView,
-  Overview as OverviewView,
-  Reports as ReportsView,
-  Tasks as TasksView,
-  Training as TrainingView,
-  Updates as UpdatesView,
+  assignAccountsToCaller, assignmentAuditEvents, campaignCallers,
+  campaignOutcomeAfterSql, campaignReadiness,
+  canSubmitSql, contactsAvailableToCaller, createAuditEvent, effectiveCampaignOutcome,
+  hasUnsavedCallChanges, isCampaignOwnerOrAdmin, prepareCallSave,
+  reopenCampaignContact,
+} from "./lib/workflow";
+import {
+  Callbacks, Calling, CampaignContactsGrid, Campaigns, Overview, Reports, Tasks, Training, Updates,
 } from "./campaign-ui";
 
 export type CampaignView = "campaigns" | "tasks" | "callbacks" | "updates" | "overview" | "campaignContacts" | "calling" | "dashboard" | "training";
-type View = CampaignView;
-type Leader = User & { calls:number; connects:number; sqls:number; points:number };
-const taskTypes: TaskType[] = ["Send product information","Send pricing","Prepare quote","Book meeting","Schedule site visit","Review technical requirements","Contact customer","Provide application recommendation","Follow up on trial","Verify Account information","Verify Contact information","Other"];
-const updateCategories: UpdateCategory[] = ["General Update","Product Information","SME Answer","Calling Guidance","Pricing","Objection Handling","Question","Account Update"];
-const today = "2026-07-13";
+type Leader = User & { calls: number; connects: number; sqls: number; points: number };
 
-function phoneOptions(contact: Contact) { return [contact.officePhone && {type:"Office" as PhoneType,number:contact.officePhone,extension:contact.officeExtension}, contact.directPhone && {type:"Direct" as PhoneType,number:contact.directPhone}, contact.mobilePhone && {type:"Mobile" as PhoneType,number:contact.mobilePhone}, contact.otherPhone && {type:"Other" as PhoneType,number:contact.otherPhone}].filter(Boolean) as {type:PhoneType;number:string;extension?:string}[]; }
-function byId<T extends {id:string}>(items:T[], id?:string) { return items.find((item) => item.id === id); }
-function inCampaign(campaign:Campaign, contact:Contact) { return campaign.contactIds ? campaign.contactIds.includes(contact.id) : campaign.accountIds.includes(contact.accountId); }
-function isOverdue(task: FollowUpTask) { return !["Completed","Cancelled"].includes(task.status) && task.dueDate < today; }
-function userName(users:User[], id?:string) { return byId(users,id)?.name ?? "Unassigned"; }
-function accountName(accounts:Account[], id?:string) { return byId(accounts,id)?.name ?? "—"; }
-function contactLabel(contacts:Contact[], id?:string) { const contact=byId(contacts,id); return contact ? contactName(contact) : "—"; }
-
-function leaderboard(logs:CallLog[], sqls:SalesQualifiedLead[], callers:User[], campaignId?:string):Leader[] {
-  return callers.map((user) => { const userLogs=logs.filter((log)=>log.userId===user.id&&(!campaignId||log.campaignId===campaignId)); const userSqls=sqls.filter((sql)=>sql.createdByUserId===user.id&&(!campaignId||sql.campaignId===campaignId)); return {...user,calls:userLogs.filter((log)=>log.result!=="Skipped").length,connects:userLogs.filter((log)=>log.result==="Connected").length,sqls:userSqls.length,points:userLogs.reduce((n,l)=>n+({Connected:4,"Not connected":1,Voicemail:2,Skipped:0,Unavailable:0,"Invalid number":0}[l.result]),0)+userSqls.reduce((n,s)=>n+({Gold:15,Silver:10,Bronze:5}[s.rank]),0)}; }).sort((a,b)=>b.points-a.points);
+function byId<T extends { id: string }>(items: T[], id?: string) { return items.find((item) => item.id === id); }
+function inCampaign(campaign: Campaign, contact: Contact) { return campaign.contactIds ? campaign.contactIds.includes(contact.id) : campaign.accountIds.includes(contact.accountId); }
+function phoneOptions(contact: Contact) {
+  return [
+    contact.officePhone && { type: "Office" as PhoneType, number: contact.officePhone, extension: contact.officeExtension },
+    contact.directPhone && { type: "Direct" as PhoneType, number: contact.directPhone },
+    contact.mobilePhone && { type: "Mobile" as PhoneType, number: contact.mobilePhone },
+    contact.otherPhone && { type: "Other" as PhoneType, number: contact.otherPhone },
+  ].filter(Boolean) as { type: PhoneType; number: string; extension?: string }[];
 }
 
-export default function CampaignApp({currentUser:initialUser,initialData,reviewMode=false,signOutPath,initialView="campaigns",initialCampaignId,services=productionServices}:{currentUser:User;initialData:CampaignData;reviewMode?:boolean;signOutPath?:string;initialView?:CampaignView;initialCampaignId?:string;services?:AppServices}) {
-  const {users}=initialData;
-  const [accounts,setAccounts]=useState(initialData.accounts);
-  const [reviewUserId,setReviewUserId]=useState(initialUser.id);
-  const currentUser=reviewMode?(byId(users,reviewUserId)??initialUser):initialUser;
-  const isolatedMode=reviewMode||services.mode==="review";
-  const localPrefix=reviewMode?"review-":"";
-  const sessionLabel="review session";
-  const [campaigns,setCampaigns]=useState(()=>initialData.campaigns.map((item)=>({
-    ...item, locked: !campaignReadiness(item,initialData.participants,initialData.contacts).ready,
-  })));
-  const [participants,setParticipants]=useState(initialData.participants);
-  const [contacts,setContacts]=useState(initialData.contacts);
-  const [logs,setLogs]=useState(initialData.callLogs);
-  const [tasks,setTasks]=useState(initialData.followUpTasks);
-  const [callbacks,setCallbacks]=useState(initialData.scheduledCallbacks);
-  const [sqls,setSqls]=useState(initialData.salesQualifiedLeads);
-  const [updates,setUpdates]=useState(initialData.campaignUpdates);
-  const [assignments,setAssignments]=useState(initialData.assignments);
-  const [contactStates,setContactStates]=useState(initialData.campaignContactStates);
-  const [auditEvents,setAuditEvents]=useState(initialData.auditEvents);
-  const [gridPreset,setGridPreset]=useState("All Campaign Contacts");
-  const [view,setView]=useState<View>(initialView);
-  const [campaignId,setCampaignId]=useState(initialCampaignId??campaigns[0].id);
-  const [hasCampaignContext,setHasCampaignContext]=useState(Boolean(initialCampaignId)||["overview","campaignContacts","calling","updates"].includes(initialView));
-  const [mobileNavOpen,setMobileNavOpen]=useState(false);
-  const [accountIndex,setAccountIndex]=useState(0);
-  const [contactId,setContactId]=useState("");
-  const [phoneType,setPhoneType]=useState<PhoneType>("Office");
-  const [note,setNote]=useState("");
-  const [notice,setNotice]=useState("");
-  const [queueNotice,setQueueNotice]=useState("");
-  const [simulationNotice,setSimulationNotice]=useState("");
-  const [showCallback,setShowCallback]=useState(false);
-  const [callbackDate,setCallbackDate]=useState("2026-07-14");
-  const [callbackTime,setCallbackTime]=useState("");
-  const [callbackReason,setCallbackReason]=useState("");
-  const [showSql,setShowSql]=useState(false);
-  const [sqlRank,setSqlRank]=useState<SqlRank>("Silver");
-  const [sqlNotes,setSqlNotes]=useState("");
-  const [selectedTaskId,setSelectedTaskId]=useState("");
+export function calculateLeaderboard(logs: CallLog[], sqls: SalesQualifiedLead[], callers: User[], campaignId?: string): Leader[] {
+  const points: Record<CallResult, number> = { Connected: 4, "Not Connected": 1, Voicemail: 2, "Invalid Number": 1, "No Action Required": 1 };
+  return callers.map((user) => {
+    const userLogs = logs.filter((log) => log.userId === user.id && (!campaignId || log.campaignId === campaignId));
+    const userSqls = sqls.filter((sql) => sql.createdByUserId === user.id && (!campaignId || sql.campaignId === campaignId));
+    return {
+      ...user,
+      calls: userLogs.length,
+      connects: userLogs.filter((log) => log.result === "Connected").length,
+      sqls: userSqls.length,
+      points: userLogs.reduce((total, log) => total + points[log.result], 0) +
+        userSqls.reduce((total, sql) => total + ({ Gold: 15, Silver: 10, Bronze: 5 }[sql.rank]), 0),
+    };
+  }).sort((a, b) => b.points - a.points);
+}
 
-  const campaign=byId(campaigns,campaignId) ?? campaigns[0];
-  const campaignAccounts=campaign.accountIds.map((id)=>byId(accounts,id)).filter(Boolean) as Account[];
-  const account=campaignAccounts[accountIndex] ?? campaignAccounts[0];
-  const rawAccountContacts=account ? contacts.filter((contact)=>contact.accountId===account.id&&inCampaign(campaign,contact)) : [];
-  const managerAccess=isCampaignOwnerOrAdmin(currentUser,campaign);
-  const queueContacts=(items:Contact[])=>managerAccess?[...items]:contactsAvailableToCaller(items,callbacks,currentUser.id,new Date("2026-07-13T14:00:00"),assignments,campaign.id);
-  const availableContacts=queueContacts(rawAccountContacts).map((item)=>({...item,campaignCallStatus:effectiveCallStatus(contactStates.find((state)=>state.campaignId===campaign.id&&state.contactId===item.id),callbacks.find((callback)=>callback.campaignId===campaign.id&&callback.contactId===item.id),new Date("2026-07-13T14:00:00"))}));
-  const contact=byId(availableContacts,contactId) ?? availableContacts[0];
-  const phones=contact ? phoneOptions(contact) : [];
-  const selectedPhone=phones.find((phone)=>phone.type===phoneType) ?? phones[0];
-  const callers=campaignCallers(campaign.id,participants,users);
-  const followupUsers=participants.filter((p)=>p.campaignId===campaign.id&&p.participationType==="Follow-up Assignee"&&p.active).map((p)=>byId(users,p.userId)).filter(Boolean) as User[];
-  const campaignUpdates=updates.filter((u)=>u.campaignId===campaign.id).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.createdAt.localeCompare(a.createdAt));
-  const campaignCallbacks=callbacks.filter((c)=>c.campaignId===campaign.id).map((c)=>({...c,status:effectiveCallbackStatus(c,new Date("2026-07-13T14:00:00"))}));
-  const currentCallback=contact ? campaignCallbacks.find((c)=>c.contactId===contact.id&&["Scheduled","Available to Call"].includes(c.status)&&(managerAccess||c.assignedCallerId===currentUser.id)) : undefined;
-  const allCallers=useMemo(()=>{ const ids=new Set(participants.filter((p)=>p.participationType==="Caller"&&p.active&&p.includedInCallerLeaderboard).map((p)=>p.userId)); return users.filter((u)=>ids.has(u.id)); },[participants,users]);
-  const overallLeaders=useMemo(()=>leaderboard(logs,sqls,allCallers),[logs,sqls,allCallers]);
+export default function CampaignApp({ currentUser: initialUser, initialData, reviewMode = false, signOutPath, initialView = "campaigns", initialCampaignId, services = productionServices }: { currentUser: User; initialData: CampaignData; reviewMode?: boolean; signOutPath?: string; initialView?: CampaignView; initialCampaignId?: string; services?: AppServices }) {
+  const { users } = initialData;
+  const [accounts, setAccounts] = useState(initialData.accounts);
+  const [campaigns, setCampaigns] = useState(() => initialData.campaigns.map((item) => ({ ...item, locked: !campaignReadiness(item, initialData.participants, initialData.contacts).ready })));
+  const [participants, setParticipants] = useState(initialData.participants);
+  const [contacts, setContacts] = useState(initialData.contacts);
+  const [logs, setLogs] = useState(initialData.callLogs);
+  const [tasks, setTasks] = useState(initialData.followUpTasks);
+  const [sqls, setSqls] = useState(initialData.salesQualifiedLeads);
+  const [updates, setUpdates] = useState(initialData.campaignUpdates);
+  const [assignments, setAssignments] = useState(initialData.assignments);
+  const [contactStates, setContactStates] = useState(initialData.campaignContactStates);
+  const [auditEvents, setAuditEvents] = useState(initialData.auditEvents);
+  const [reviewUserId, setReviewUserId] = useState(initialUser.id);
+  const currentUser = reviewMode ? byId(users, reviewUserId) ?? initialUser : initialUser;
+  const isolatedMode = reviewMode || services.mode === "review";
+  const [view, setView] = useState<CampaignView>(initialView);
+  const [campaignId, setCampaignId] = useState(initialCampaignId ?? campaigns[0].id);
+  const [hasCampaignContext, setHasCampaignContext] = useState(Boolean(initialCampaignId) || ["overview", "campaignContacts", "calling", "updates"].includes(initialView));
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [gridPreset, setGridPreset] = useState("All Campaign Contacts");
+  const [accountIndex, setAccountIndex] = useState(0);
+  const [contactId, setContactId] = useState("");
+  const [phoneType, setPhoneType] = useState<PhoneType>("Office");
+  const [note, setNote] = useState("");
+  const [selectedOutcome, setSelectedOutcome] = useState<CallResult | undefined>();
+  const [callbackRequired, setCallbackRequired] = useState(false);
+  const [initialCallbackRequired, setInitialCallbackRequired] = useState(false);
+  const [savingCall, setSavingCall] = useState(false);
+  const savingRef = useRef(false);
+  const [savedNotice, setSavedNotice] = useState("");
+  const [queueNotice, setQueueNotice] = useState("");
+  const [simulationNotice, setSimulationNotice] = useState("");
+  const [showSql, setShowSql] = useState(false);
+  const [sqlRank, setSqlRank] = useState<SqlRank>("Silver");
+  const [sqlOpportunity, setSqlOpportunity] = useState("");
+  const [sqlNotes, setSqlNotes] = useState("");
+  const [sqlOwnerId, setSqlOwnerId] = useState("");
+  const [selectedTaskId, setSelectedTaskId] = useState("");
+  const [notice, setNotice] = useState("");
 
-  function routeFor(next:View,nextCampaignId=campaignId){if(next==="campaigns")return "/campaigns";if(["overview","campaignContacts","calling","updates"].includes(next)){const leaves:Partial<Record<View,string>>={overview:"",campaignContacts:"/accounts-contacts",calling:"/calling",updates:"/updates"};const leaf=leaves[next]??"";return `/campaigns/${nextCampaignId}${leaf}`;}if(next==="dashboard"&&hasCampaignContext)return `/campaigns/${nextCampaignId}/reports`;return `/${next}`;}
-  function navigate(next:View,nextCampaignId=campaignId){setView(next);setMobileNavOpen(false);if(typeof window!=="undefined")window.history.pushState({},"",routeFor(next,nextCampaignId));}
-  function openCampaign(next:Campaign){setCampaignId(next.id);setHasCampaignContext(true);setAccountIndex(0);setContactId("");setNotice("");navigate("overview",next.id);}
-  function startCalling(){if(!campaignReadiness(campaign,participants,contacts).ready){setNotice("");navigate("overview");return;} const due=callbacks.find((c)=>c.campaignId===campaign.id&&c.assignedCallerId===currentUser.id&&effectiveCallbackStatus(c,new Date("2026-07-13T14:00:00"))==="Available to Call"); const dueAccount=due?campaign.accountIds.indexOf(due.accountId):-1; setAccountIndex(Math.max(0,dueAccount>=0?dueAccount:campaignAccounts.findIndex((a)=>queueContacts(contacts.filter((c)=>c.accountId===a.id&&inCampaign(campaign,c))).length>0))); setContactId(due?.contactId??"");setHasCampaignContext(true);navigate("calling");}
-  function openGrid(preset?:string){setGridPreset(preset??(isCampaignOwnerOrAdmin(currentUser,campaign)?"All Campaign Contacts":"My Calling List"));setHasCampaignContext(true);navigate("campaignContacts");}
-  function openContactInCalling(id:string){const selected=byId(contacts,id);if(!selected)return;setAccountIndex(Math.max(0,campaign.accountIds.indexOf(selected.accountId)));setContactId(id);setPhoneType(phoneOptions(selected)[0]?.type??"Office");setHasCampaignContext(true);navigate("calling");}
-  function openCallbackInCalling(callback:ScheduledCallback){const nextCampaign=byId(campaigns,callback.campaignId);const selected=byId(contacts,callback.contactId);if(!nextCampaign||!selected)return;setCampaignId(nextCampaign.id);setHasCampaignContext(true);setAccountIndex(Math.max(0,nextCampaign.accountIds.indexOf(callback.accountId)));setContactId(callback.contactId);setPhoneType(callback.phoneType);navigate("calling",nextCampaign.id);}
-  function selectContact(id:string){setContactId(id);const next=byId(contacts,id);setPhoneType(next?phoneOptions(next)[0]?.type??"Office":"Office");setNote("");setShowCallback(false);setShowSql(false);}
-  function nextContact(){
-    if(note.trim()&&!window.confirm("You have unsaved call notes. Continue and discard them?"))return;
-    const currentPosition=availableContacts.findIndex((item)=>item.id===contact?.id);
-    const nextInAccount=availableContacts[currentPosition+1];
-    if(nextInAccount){setContactId(nextInAccount.id);setPhoneType(phoneOptions(nextInAccount)[0]?.type??"Office");setNote("");setShowCallback(false);setShowSql(false);setQueueNotice("");return;}
-    for(let index=accountIndex+1;index<campaignAccounts.length;index+=1){
-      const nextAccountContacts=queueContacts(contacts.filter((item)=>item.accountId===campaignAccounts[index].id));
-      if(nextAccountContacts.length){setAccountIndex(index);setContactId(nextAccountContacts[0].id);setPhoneType(phoneOptions(nextAccountContacts[0])[0]?.type??"Office");setNote("");setShowCallback(false);setShowSql(false);setQueueNotice("");return;}
+  const campaign = byId(campaigns, campaignId) ?? campaigns[0];
+  const campaignAccounts = campaign.accountIds.map((id) => byId(accounts, id)).filter(Boolean) as Account[];
+  const account = campaignAccounts[accountIndex] ?? campaignAccounts[0];
+  const rawAccountContacts = account ? contacts.filter((item) => item.accountId === account.id && inCampaign(campaign, item)) : [];
+  const managerAccess = isCampaignOwnerOrAdmin(currentUser, campaign);
+  const stateFor = (id: string) => contactStates.find((item) => item.campaignId === campaign.id && item.contactId === id);
+  const queueContacts = (items: Contact[]) => managerAccess
+    ? items.filter((item) => {
+        const state = stateFor(item.id);
+        return state?.callbackRequired || ["Not Called", "Not Connected", "Voicemail"].includes(effectiveCampaignOutcome(state));
+      })
+    : contactsAvailableToCaller(items, contactStates, currentUser.id, assignments, campaign.id);
+  const queuedContacts = queueContacts(rawAccountContacts);
+  const manuallyOpened = contactId ? rawAccountContacts.find((item) => item.id === contactId) : undefined;
+  const availableContacts = (manuallyOpened && !queuedContacts.some((item) => item.id === manuallyOpened.id) ? [manuallyOpened, ...queuedContacts] : queuedContacts)
+    .map((item) => ({ ...item, campaignOutcome: effectiveCampaignOutcome(stateFor(item.id)), callbackRequired: Boolean(stateFor(item.id)?.callbackRequired) }));
+  const contact = byId(availableContacts, contactId) ?? availableContacts[0];
+  const phones = contact ? phoneOptions(contact) : [];
+  const selectedPhone = phones.find((phone) => phone.type === phoneType) ?? phones[0];
+  const callers = campaignCallers(campaign.id, participants, users);
+  const followupUsers = participants.filter((item) => item.campaignId === campaign.id && item.participationType === "Follow-up Assignee" && item.active).map((item) => byId(users, item.userId)).filter(Boolean) as User[];
+  const campaignUpdates = updates.filter((item) => item.campaignId === campaign.id).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
+  const allCallers = useMemo(() => {
+    const ids = new Set(participants.filter((item) => item.participationType === "Caller" && item.active && item.includedInCallerLeaderboard).map((item) => item.userId));
+    return users.filter((user) => ids.has(user.id));
+  }, [participants, users]);
+  const dirty = hasUnsavedCallChanges({ selectedOutcome, note, callbackRequired, initialCallbackRequired });
+
+  useEffect(() => {
+    if (!contact) return;
+    const required = Boolean(stateFor(contact.id)?.callbackRequired);
+    // The selected record is the external identity for this draft form.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCallbackRequired(required);
+    setInitialCallbackRequired(required);
+    setSelectedOutcome(undefined);
+    setNote("");
+    setSavedNotice("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact?.id, campaign.id]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function routeFor(next: CampaignView, nextCampaignId = campaignId) {
+    if (next === "campaigns") return "/campaigns";
+    if (["overview", "campaignContacts", "calling", "updates"].includes(next)) {
+      const leaf = ({ overview: "", campaignContacts: "/accounts-contacts", calling: "/calling", updates: "/updates" } as Record<string, string>)[next];
+      return `/campaigns/${nextCampaignId}${leaf}`;
     }
-    setQueueNotice("You have reached the end of the available Campaign calling queue.");
+    if (next === "dashboard" && hasCampaignContext) return `/campaigns/${nextCampaignId}/reports`;
+    return `/${next}`;
   }
-  function updateContactState(contactId:string, changes:Partial<Pick<CampaignContactState,"callStatus"|"callbackRequired">>, source:AuditSource){const selected=byId(contacts,contactId);if(!selected)return;const previous=contactStates.find((item)=>item.campaignId===campaign.id&&item.contactId===contactId);const timestamp=new Date().toISOString();setContactStates((items)=>{const existing=items.find((item)=>item.campaignId===campaign.id&&item.contactId===contactId);if(existing)return items.map((item)=>item.id===existing.id?{...item,...changes,updatedAt:timestamp}:item);return [...items,{id:`campaign-contact-${Date.now()}`,campaignId:campaign.id,contactId,callStatus:changes.callStatus??"Not Started",callbackRequired:changes.callbackRequired??false,updatedAt:timestamp}];});const nextEvents:AuditEvent[]=[];for(const [field,newValue] of Object.entries(changes)){const previousValue=String(previous?.[field as keyof CampaignContactState]??(field==="callbackRequired"?false:"Not Started"));if(previousValue!==String(newValue))nextEvents.push(createAuditEvent({campaignId:campaign.id,accountId:selected.accountId,contactId,fieldChanged:field==="callStatus"?"Call Status":"Callback Required",previousValue,newValue:String(newValue),userId:currentUser.id,source,timestamp}));}if(nextEvents.length)setAuditEvents((items)=>[...nextEvents,...items]);}
-  function logCall(result:CallResult){if(!contact||!account||!selectedPhone)return;const timestamp=new Date().toISOString();setLogs((items)=>[{id:`${localPrefix}call-${Date.now()}`,campaignId:campaign.id,accountId:account.id,contactId:contact.id,userId:currentUser.id,phoneType:selectedPhone.type,phoneNumber:selectedPhone.number,result,note:note.trim(),timestamp},...items]);updateContactState(contact.id,{callStatus:callStatusFromResult(result),callbackRequired:false},"Calling Screen");if(currentCallback)setCallbacks((items)=>items.map((item)=>item.id===currentCallback.id?{...item,status:"Completed",completedAt:timestamp,updatedAt:timestamp}:item));if(isolatedMode)setSimulationNotice(`${result} saved in this ${sessionLabel} only. No external system was updated.`);setNote("");}
-  function scheduleCallback(){if(!contact||!account||!selectedPhone||!callbackDate||!callbackReason.trim())return;const timestamp=new Date().toISOString();if(currentCallback){setCallbacks((items)=>items.map((item)=>item.id===currentCallback.id?{...item,callbackDate,callbackTime:callbackTime||undefined,phoneType:selectedPhone.type,phoneNumber:selectedPhone.number,reason:callbackReason.trim(),status:"Scheduled",updatedAt:timestamp}:item));updateContactState(contact.id,{callStatus:"Callback",callbackRequired:true},"Calling Screen");setShowCallback(false);setCallbackReason("");if(isolatedMode)setSimulationNotice(`Scheduled Callback rescheduled in this ${sessionLabel} only.`);return;}const callId=`${localPrefix}call-${Date.now()}`;setLogs((items)=>[{id:callId,campaignId:campaign.id,accountId:account.id,contactId:contact.id,userId:currentUser.id,phoneType:selectedPhone.type,phoneNumber:selectedPhone.number,result:"Not connected",note:note.trim(),timestamp},...items]);setCallbacks((items)=>[{id:`${localPrefix}callback-${Date.now()}`,campaignId:campaign.id,accountId:account.id,contactId:contact.id,assignedCallerId:inheritedCallerId(contact,campaign.id,assignments)??currentUser.id,createdByUserId:currentUser.id,callLogId:callId,callbackDate,callbackTime:callbackTime||undefined,phoneType:selectedPhone.type,phoneNumber:selectedPhone.number,reason:callbackReason.trim(),previousCallResult:"Not connected",previousCallNotes:note.trim(),status:"Scheduled",createdAt:timestamp,updatedAt:timestamp},...items]);updateContactState(contact.id,{callStatus:"Callback",callbackRequired:true},"Calling Screen");setShowCallback(false);setCallbackReason("");setNote("");setContactId("");if(isolatedMode)setSimulationNotice("Scheduled Callback saved to isolated sample data only.");}
-  function setGridStatus(contactId:string,status:CallStatus){updateContactState(contactId,{callStatus:status},"Campaign Grid");}
-  function setGridCallback(contactId:string,required:boolean){const selected=byId(contacts,contactId);if(!selected)return;const timestamp=new Date().toISOString();if(required){const phone=phoneOptions(selected)[0];if(!phone){setQueueNotice("This Contact has no callable phone number. Add a number before scheduling a callback.");return;}if(!callbacks.some((item)=>item.contactId===contactId&&["Scheduled","Available to Call"].includes(item.status)))setCallbacks((items)=>[{id:`${localPrefix}callback-${Date.now()}`,campaignId:campaign.id,accountId:selected.accountId,contactId,assignedCallerId:inheritedCallerId(selected,campaign.id,assignments)??currentUser.id,createdByUserId:currentUser.id,callbackDate:"2026-07-14",callbackTime:"09:00",phoneType:phone.type,phoneNumber:phone.number,reason:"Callback requested from Campaign Grid",previousCallResult:"Not connected",previousCallNotes:"",status:"Scheduled",createdAt:timestamp,updatedAt:timestamp},...items]);updateContactState(contactId,{callbackRequired:true,callStatus:"Callback"},"Campaign Grid");}else{setCallbacks((items)=>items.map((item)=>item.contactId===contactId&&["Scheduled","Available to Call"].includes(item.status)?{...item,status:"Cancelled",updatedAt:timestamp}:item));const latest=[...logs].filter((item)=>item.contactId===contactId).sort((a,b)=>b.timestamp.localeCompare(a.timestamp))[0];updateContactState(contactId,{callbackRequired:false,callStatus:latest?callStatusFromResult(latest.result):"Not Started"},"Campaign Grid");}}
-  function bulkAssignAccounts(accountIds:string[],callerId:string|undefined){const timestamp=new Date().toISOString();setAuditEvents((items)=>[...assignmentAuditEvents(campaign.id,accountIds,contacts,assignments,callerId,currentUser.id,"Bulk Assignment",timestamp),...items]);setAssignments((items)=>assignAccountsToCaller(items,campaign.id,accountIds,callerId,currentUser.id,timestamp));return {accountsUpdated:accountIds.length,contactsUpdated:contacts.filter((item)=>accountIds.includes(item.accountId)).length,errors:0,skipped:0};}
-  function openSql(){if(!contact||!account)return;setSqlNotes(note);setSqlRank("Silver");setShowSql(true);}
-  function submitSql(){if(!contact||!account||!canSubmitSql({additionalNotes:sqlNotes}))return;const timestamp=new Date().toISOString(),sqlId=`${localPrefix}sql-${Date.now()}`;const sql:SalesQualifiedLead={id:sqlId,campaignId:campaign.id,accountId:account.id,contactId:contact.id,createdByUserId:currentUser.id,assignedUserId:campaign.ownerId,rank:sqlRank,additionalNotes:sqlNotes.trim(),createdAt:timestamp};setSqls((items)=>[sql,...items]);setShowSql(false);setSqlNotes("");setSqlRank("Silver");if(isolatedMode)setSimulationNotice(`SQL saved in this ${sessionLabel} only. No follow-up task was created.`);}
-  async function saveCampaignEdit(draft:CampaignEditDraft){
-    if(currentUser.role!=="System Admin")throw new Error("Only System Admin users can edit campaigns.");
-    if(isolatedMode){
-      const nextParticipants=participantsForCampaignEdit(campaign.id,participants,draft);
-      const updated=applyCampaignEdit(campaign,draft);
-      updated.locked=!campaignReadiness(updated,nextParticipants,contacts).ready;
-      setCampaigns((items)=>items.map((item)=>item.id===campaign.id?updated:item));
-      setParticipants((items)=>[...nextParticipants,...items.filter((item)=>item.campaignId!==campaign.id)]);
-      setNotice("Campaign updated");
-      return;
+  function navigate(next: CampaignView, nextCampaignId = campaignId) { setView(next); setMobileNavOpen(false); if (typeof window !== "undefined") window.history.pushState({}, "", routeFor(next, nextCampaignId)); }
+  function confirmDiscard() { return !dirty || window.confirm("You have unsaved call changes. Continue and discard them?"); }
+  function resetCallForm() { setSelectedOutcome(undefined); setNote(""); setSavedNotice(""); setShowSql(false); }
+  function selectContact(id: string) { if (!confirmDiscard()) return; setContactId(id); const next = byId(contacts, id); setPhoneType(next ? phoneOptions(next)[0]?.type ?? "Office" : "Office"); resetCallForm(); }
+  function openCampaign(next: Campaign) { setCampaignId(next.id); setHasCampaignContext(true); setAccountIndex(0); setContactId(""); setNotice(""); navigate("overview", next.id); }
+  function startCalling() {
+    if (!campaignReadiness(campaign, participants, contacts).ready) { navigate("overview"); return; }
+    const firstAccount = campaignAccounts.findIndex((candidate) => queueContacts(contacts.filter((item) => item.accountId === candidate.id && inCampaign(campaign, item))).length > 0);
+    setAccountIndex(Math.max(0, firstAccount)); setContactId(""); setHasCampaignContext(true); navigate("calling");
+  }
+  function openGrid(preset?: string) { setGridPreset(preset ?? (managerAccess ? "All Campaign Contacts" : "My Calling List")); setHasCampaignContext(true); navigate("campaignContacts"); }
+  function openContactInCalling(id: string) { const selected = byId(contacts, id); if (!selected) return; setAccountIndex(Math.max(0, campaign.accountIds.indexOf(selected.accountId))); setContactId(id); setPhoneType(phoneOptions(selected)[0]?.type ?? "Office"); setHasCampaignContext(true); navigate("calling"); }
+  function openCallbackInCalling(nextCampaignId: string, nextContactId: string) {
+    const nextCampaign = byId(campaigns, nextCampaignId); const selected = byId(contacts, nextContactId); if (!nextCampaign || !selected) return;
+    setCampaignId(nextCampaign.id); setAccountIndex(Math.max(0, nextCampaign.accountIds.indexOf(selected.accountId))); setContactId(selected.id); setPhoneType(phoneOptions(selected)[0]?.type ?? "Office"); setHasCampaignContext(true); navigate("calling", nextCampaign.id);
+  }
+  function nextContact(force = false) {
+    if (!force && !confirmDiscard()) return;
+    const currentPosition = availableContacts.findIndex((item) => item.id === contact?.id);
+    const next = availableContacts[currentPosition + 1];
+    if (next) { setContactId(next.id); setPhoneType(phoneOptions(next)[0]?.type ?? "Office"); resetCallForm(); setQueueNotice(""); return; }
+    for (let index = accountIndex + 1; index < campaignAccounts.length; index += 1) {
+      const candidates = queueContacts(contacts.filter((item) => item.accountId === campaignAccounts[index].id && inCampaign(campaign, item)));
+      if (candidates.length) { setAccountIndex(index); setContactId(candidates[0].id); setPhoneType(phoneOptions(candidates[0])[0]?.type ?? "Office"); resetCallForm(); setQueueNotice(""); return; }
     }
-    const response=await fetch(`/api/admin/campaigns/${encodeURIComponent(campaign.id)}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify(draft)});
-    const result=await response.json() as {campaign?:Campaign;participants?:CampaignParticipant[];error?:string};
-    if(!response.ok||!result.campaign||!result.participants)throw new Error(result.error??"Campaign changes could not be saved.");
-    setCampaigns((items)=>items.map((item)=>item.id===campaign.id?result.campaign!:item));
-    setParticipants((items)=>[...result.participants!,...items.filter((item)=>item.campaignId!==campaign.id)]);
-    setNotice("Campaign updated");
+    setQueueNotice("You have reached the end of the available campaign calling queue.");
   }
 
-  function resetReviewData(){setAccounts(initialData.accounts);setCampaigns(initialData.campaigns.map((item)=>({...item,locked:!campaignReadiness(item,initialData.participants,initialData.contacts).ready})));setParticipants(initialData.participants);setContacts(initialData.contacts);setLogs(initialData.callLogs);setTasks(initialData.followUpTasks);setCallbacks(initialData.scheduledCallbacks);setSqls(initialData.salesQualifiedLeads);setUpdates(initialData.campaignUpdates);setAssignments(initialData.assignments);setContactStates(initialData.campaignContactStates);setAuditEvents(initialData.auditEvents);setReviewUserId(initialUser.id);setView(initialView);setCampaignId(initialCampaignId??initialData.campaigns[0].id);setHasCampaignContext(Boolean(initialCampaignId)||["overview","campaignContacts","calling","updates"].includes(initialView));setContactId("");setNote("");setSimulationNotice("Review data restored to its original sample state.");}
-  function campaignCreated(result:CampaignImportResult){
-    const mergeById=<T extends {id:string}>(current:T[],incoming:T[])=>[...incoming,...current.filter((item)=>!incoming.some((next)=>next.id===item.id))];
-    setCampaigns((items)=>[result.campaign,...items]);
-    setAccounts((items)=>mergeById(items,result.accounts));
-    setContacts((items)=>mergeById(items,result.contacts));
-    setParticipants((items)=>[...result.participants,...items]);
-    const timestamp=new Date().toISOString();
-    setContactStates((items)=>[...result.contacts.map((contact)=>({id:`campaign-contact-${crypto.randomUUID()}`,campaignId:result.campaign.id,contactId:contact.id,callStatus:"Not Started" as CallStatus,callbackRequired:false,updatedAt:timestamp})),...items]);
-    setNotice(`${result.campaign.name} was saved with ${result.summary.uniqueAccounts} accounts and ${result.summary.contactsFound} contacts; ${result.summary.existingAccountsMatched} existing accounts matched and ${result.summary.accountsConsolidated} account rows consolidated. ${result.summary.failedRows ? `${result.summary.failedRows} invalid rows were rejected.` : "All included rows were processed."}`);
+  function updateContactState(targetId: string, changes: Partial<Pick<CampaignContactState, "campaignOutcome" | "callbackRequired">>, source: AuditSource, timestamp = new Date().toISOString(), targetCampaignId = campaign.id) {
+    const selected = byId(contacts, targetId); if (!selected) return;
+    const previous = contactStates.find((item) => item.campaignId === targetCampaignId && item.contactId === targetId);
+    setContactStates((items) => {
+      const existing = items.find((item) => item.campaignId === targetCampaignId && item.contactId === targetId);
+      if (existing) return items.map((item) => item.id === existing.id ? { ...item, ...changes, updatedAt: timestamp } : item);
+      return [...items, { id: `campaign-contact-${crypto.randomUUID()}`, campaignId: targetCampaignId, contactId: targetId, campaignOutcome: changes.campaignOutcome ?? "Not Called", callbackRequired: changes.callbackRequired ?? false, updatedAt: timestamp }];
+    });
+    const nextEvents: AuditEvent[] = [];
+    for (const [field, newValue] of Object.entries(changes)) {
+      const prior = field === "callbackRequired" ? previous?.callbackRequired ?? false : previous?.campaignOutcome ?? "Not Called";
+      if (String(prior) !== String(newValue)) nextEvents.push(createAuditEvent({ campaignId: targetCampaignId, accountId: selected.accountId, contactId: targetId, fieldChanged: field === "campaignOutcome" ? "Campaign Outcome" : "Callback Required", previousValue: String(prior), newValue: String(newValue), userId: currentUser.id, source, timestamp }));
+    }
+    if (nextEvents.length) setAuditEvents((items) => [...nextEvents, ...items]);
   }
-  const reviewUsers=users.filter((user)=>["review-user-owner","review-user-campaign-owner","review-user-caller-1","review-user-caller-2","review-user-followup-1"].includes(user.id));
-  const shared={accounts,contacts,users,campaigns,tasks,callbacks,sqls,logs,updates,participants,currentUser,reviewMode,assignments,contactStates,auditEvents};
-  const Campaigns=CampaignsView, Tasks=TasksView, Callbacks=CallbacksView, Updates=UpdatesView, Overview=OverviewView, CampaignContactsGrid=CampaignContactsGridView, Calling=CallingView, Reports=ReportsView, Training=TrainingView;
-  const mainNavigation: [View,string][] = [["campaigns","Campaigns"],["tasks","Tasks"],["callbacks","Callbacks"],["dashboard","Reports"],["training","Training"]];
-  const campaignNavigation: [View,string][] = [["overview","Overview"],["campaignContacts","Accounts & Contacts"],["calling","Calling"],["updates","Updates"],["dashboard","Campaign Report"]];
-  return <main className={`application-root ${reviewMode?"has-review-banner":""}`}>
-    {reviewMode&&<div className="demo-banner review-banner"><div className="review-notice"><strong>REVIEW MODE</strong><span>Sample data only. Calls and external updates are simulated.</span></div><div className="review-controls"><label><span>Review as</span><select value={reviewUserId} onChange={(event)=>{setReviewUserId(event.target.value);setContactId("");setHasCampaignContext(false);navigate("campaigns");}}>{reviewUsers.map((user)=><option value={user.id} key={user.id}>{user.name}</option>)}</select></label><button type="button" className="button secondary compact" onClick={resetReviewData}>Reset Review Data</button></div></div>}
-    <button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="application-sidebar" onClick={()=>setMobileNavOpen((open)=>!open)}><span aria-hidden="true">☰</span> Menu</button>
-    <div className="app-shell"><aside id="application-sidebar" className={`sidebar ${mobileNavOpen?"mobile-open":""}`}><div className="brand-block"><p className="eyebrow">Mammoth Equipment</p><h1>BD Campaign Tool</h1><p>Campaigns, calls and follow-up</p></div><nav className="nav-list" aria-label="Application navigation"><div className="nav-group"><p>Main workspace</p>{mainNavigation.map(([id,label])=><button type="button" className={view===id&&!(id==="dashboard"&&hasCampaignContext)?"active":""} key={id} onClick={()=>navigate(id)}>{label}{id==="callbacks"&&callbacks.some((item)=>item.assignedCallerId===currentUser.id&&effectiveCallbackStatus(item,new Date("2026-07-13T14:00:00"))==="Available to Call")?<span className="nav-count">Due</span>:null}</button>)}</div>{hasCampaignContext&&<div className="nav-group campaign-nav"><div className="campaign-nav-title"><span>Current campaign</span><strong title={campaign.name}>{campaign.name}</strong></div>{campaignNavigation.map(([id,label])=><button type="button" className={view===id&&(id!=="dashboard"||hasCampaignContext)?"active":""} key={`${id}-${label}`} onClick={()=>id==="calling"?startCalling():id==="campaignContacts"?openGrid():navigate(id)}>{label}{id==="updates"&&campaignUpdates.some((u)=>u.createdAt>(campaign.lastViewedUpdateAt??""))?<i className="new-dot"/>:null}</button>)}</div>}</nav><div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>{currentUser.role}</p>{reviewMode?<span>Review role</span>:signOutPath?<a href={signOutPath}>Sign out</a>:null}</div></div></aside>
-      <section className="workspace" onClick={()=>mobileNavOpen&&setMobileNavOpen(false)}>
-        {view==="campaigns"&&<Campaigns campaigns={campaigns} contacts={contacts} accounts={accounts} participants={participants} users={users} leaders={overallLeaders} currentUser={currentUser} reviewMode={reviewMode} onOpen={openCampaign} onCreated={campaignCreated} />}
-         {view==="tasks"&&<Tasks {...shared} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} setTasks={setTasks} />}
-         {view==="callbacks"&&<Callbacks {...shared} setCallbacks={setCallbacks} onCall={openCallbackInCalling} />}
-        {view==="updates"&&<Updates campaign={campaign} updates={campaignUpdates} users={users} currentUser={currentUser} setUpdates={setUpdates} />}
-         {view==="overview"&&<Overview {...shared} campaign={campaign} campaignUpdates={campaignUpdates} notice={notice} onBack={()=>navigate("campaigns")} onStart={startCalling} onOpenGrid={openGrid} onSaveCampaign={saveCampaignEdit} />}
-         {view==="campaignContacts"&&<CampaignContactsGrid campaign={campaign} accounts={accounts} contacts={contacts} users={users} currentUser={currentUser} participants={participants} assignments={assignments} contactStates={contactStates} callbacks={campaignCallbacks} sqls={sqls} auditEvents={auditEvents} initialView={gridPreset} onBack={()=>navigate("overview")} onBulkAssign={bulkAssignAccounts} onOpenCalling={openContactInCalling} onStatusChange={setGridStatus} onCallbackChange={setGridCallback} />}
-        {view==="calling"&&account&&contact&&<Calling account={account} accountIndex={accountIndex} accountTotal={campaignAccounts.length} assignments={assignments} callbacks={campaignCallbacks} campaign={campaign} contact={contact} contacts={availableContacts} currentCallback={currentCallback} isolatedMode={isolatedMode} logs={logs} note={note} onLog={logCall} onMove={(n)=>{setAccountIndex(Math.max(0,Math.min(accountIndex+n,campaignAccounts.length-1)));setContactId("");}} onNext={nextContact} onSelect={selectContact} onSimulate={()=>setSimulationNotice("Simulated call connected. Choose a disposition; no real call was placed.")} openSql={openSql} phoneType={phoneType} phones={phones} queueNotice={queueNotice} selectedPhone={selectedPhone} setNote={setNote} setPhoneType={setPhoneType} showCallback={showCallback} setShowCallback={setShowCallback} callbackDate={callbackDate} callbackTime={callbackTime} callbackReason={callbackReason} setCallbackDate={setCallbackDate} setCallbackTime={setCallbackTime} setCallbackReason={setCallbackReason} scheduleCallback={scheduleCallback} showSql={showSql} setShowSql={setShowSql} sqlRank={sqlRank} setSqlRank={setSqlRank} sqlNotes={sqlNotes} setSqlNotes={setSqlNotes} submitSql={submitSql} simulationNotice={simulationNotice} users={users} />}
-         {view==="dashboard"&&<Reports {...shared} leaders={leaderboard(logs,sqls,callers,campaign.id)} campaign={campaign} onCampaignChange={(id:string)=>{setCampaignId(id);setHasCampaignContext(true)}} />}
-         {view==="training"&&<Training onNavigate={(next:View)=>navigate(next)} onCampaign={()=>{setHasCampaignContext(true);navigate("overview")}} />}
-      </section></div>
+
+  function persistCall(result: CallResult, callback: boolean, callNote: string, timestamp: string) {
+    if (!contact || !account || !selectedPhone) return false;
+    const prepared = prepareCallSave({ id: `${reviewMode ? "review-" : ""}call-${crypto.randomUUID()}`, campaignId: campaign.id, accountId: account.id, contactId: contact.id, userId: currentUser.id, phoneType: selectedPhone.type, phoneNumber: selectedPhone.number, result, note: callNote, callbackRequired: callback, timestamp, existingOutcome: effectiveCampaignOutcome(stateFor(contact.id)), advance: false });
+    setLogs((items) => [...prepared.callLogs, ...items]);
+    updateContactState(contact.id, { campaignOutcome: prepared.campaignOutcome, callbackRequired: prepared.callbackRequired }, "Calling Screen", timestamp);
+    return true;
+  }
+
+  async function saveCall(advance: boolean) {
+    if (savingRef.current || !selectedOutcome || !contact || !selectedPhone) return;
+    savingRef.current = true; setSavingCall(true); setSavedNotice("");
+    const timestamp = new Date().toISOString();
+    try {
+      if (!persistCall(selectedOutcome, callbackRequired, note, timestamp)) return;
+      setInitialCallbackRequired(callbackRequired);
+      setSelectedOutcome(undefined); setNote("");
+      setSavedNotice("Saved");
+      if (isolatedMode) setSimulationNotice("Call saved in this review session only. No external system was updated.");
+      if (advance) window.setTimeout(() => nextContact(true), 0);
+    } finally {
+      savingRef.current = false; setSavingCall(false);
+    }
+  }
+
+  function openSql() { if (!contact || !account) return; setSqlNotes(note); setSqlOpportunity(""); setSqlOwnerId(followupUsers[0]?.id ?? campaign.ownerId); setSqlRank("Silver"); setShowSql(true); }
+  function submitSql() {
+    if (savingRef.current || !contact || !account || !selectedPhone || !sqlOpportunity.trim() || !canSubmitSql({ additionalNotes: sqlNotes })) return;
+    savingRef.current = true; setSavingCall(true);
+    const timestamp = new Date().toISOString();
+    const sql: SalesQualifiedLead = { id: `${reviewMode ? "review-" : ""}sql-${crypto.randomUUID()}`, campaignId: campaign.id, accountId: account.id, contactId: contact.id, createdByUserId: currentUser.id, assignedUserId: sqlOwnerId || campaign.ownerId, rank: sqlRank, opportunityNeed: sqlOpportunity.trim(), additionalNotes: sqlNotes.trim(), createdAt: timestamp };
+    const callNote = note.trim() || sqlNotes.trim();
+    persistCall("Connected", callbackRequired, callNote, timestamp);
+    setSqls((items) => [sql, ...items]);
+    updateContactState(contact.id, { campaignOutcome: campaignOutcomeAfterSql(effectiveCampaignOutcome(stateFor(contact.id)), sqlRank), callbackRequired }, "Calling Screen", timestamp);
+    setShowSql(false); setSqlNotes(""); setSqlOpportunity(""); setSelectedOutcome(undefined); setNote(""); setInitialCallbackRequired(callbackRequired); setSavedNotice("Saved");
+    if (isolatedMode) setSimulationNotice("SQL and one connected call saved in this review session only.");
+    savingRef.current = false; setSavingCall(false);
+  }
+
+  function setGridCallback(id: string, required: boolean, targetCampaignId = campaign.id) { updateContactState(id, { callbackRequired: required }, "Campaign Grid", new Date().toISOString(), targetCampaignId); }
+  function reopenContact(id: string) { updateContactState(id, { campaignOutcome: reopenCampaignContact() }, "Campaign Grid"); }
+  function bulkAssignAccounts(accountIds: string[], callerId?: string) { const timestamp = new Date().toISOString(); setAuditEvents((items) => [...assignmentAuditEvents(campaign.id, accountIds, contacts, assignments, callerId, currentUser.id, "Bulk Assignment", timestamp), ...items]); setAssignments((items) => assignAccountsToCaller(items, campaign.id, accountIds, callerId, currentUser.id, timestamp)); return { accountsUpdated: accountIds.length, contactsUpdated: contacts.filter((item) => accountIds.includes(item.accountId)).length, errors: 0, skipped: 0 }; }
+  async function saveCampaignEdit(draft: CampaignEditDraft) {
+    if (currentUser.role !== "System Admin") throw new Error("Only System Admin users can edit campaigns.");
+    if (isolatedMode) { const nextParticipants = participantsForCampaignEdit(campaign.id, participants, draft); const updated = applyCampaignEdit(campaign, draft); updated.locked = !campaignReadiness(updated, nextParticipants, contacts).ready; setCampaigns((items) => items.map((item) => item.id === campaign.id ? updated : item)); setParticipants((items) => [...nextParticipants, ...items.filter((item) => item.campaignId !== campaign.id)]); setNotice("Campaign updated"); return; }
+    const response = await fetch(`/api/admin/campaigns/${encodeURIComponent(campaign.id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) });
+    const result = await response.json() as { campaign?: Campaign; participants?: CampaignParticipant[]; error?: string };
+    if (!response.ok || !result.campaign || !result.participants) throw new Error(result.error ?? "Campaign changes could not be saved.");
+    setCampaigns((items) => items.map((item) => item.id === campaign.id ? result.campaign! : item)); setParticipants((items) => [...result.participants!, ...items.filter((item) => item.campaignId !== campaign.id)]); setNotice("Campaign updated");
+  }
+  function campaignCreated(result: CampaignImportResult) {
+    const mergeById = <T extends { id: string }>(current: T[], incoming: T[]) => [...incoming, ...current.filter((item) => !incoming.some((next) => next.id === item.id))];
+    setCampaigns((items) => [result.campaign, ...items]); setAccounts((items) => mergeById(items, result.accounts)); setContacts((items) => mergeById(items, result.contacts)); setParticipants((items) => [...result.participants, ...items]);
+    const timestamp = new Date().toISOString();
+    setContactStates((items) => [...result.contacts.map((item) => ({ id: `campaign-contact-${crypto.randomUUID()}`, campaignId: result.campaign.id, contactId: item.id, campaignOutcome: "Not Called" as CampaignOutcome, callbackRequired: false, updatedAt: timestamp })), ...items]);
+  }
+  function resetReviewData() { setAccounts(initialData.accounts); setCampaigns(initialData.campaigns); setParticipants(initialData.participants); setContacts(initialData.contacts); setLogs(initialData.callLogs); setTasks(initialData.followUpTasks); setSqls(initialData.salesQualifiedLeads); setUpdates(initialData.campaignUpdates); setAssignments(initialData.assignments); setContactStates(initialData.campaignContactStates); setAuditEvents(initialData.auditEvents); resetCallForm(); setSimulationNotice("Review data restored."); }
+
+  const shared = { accounts, contacts, users, campaigns, tasks, sqls, logs, updates, participants, currentUser, reviewMode, assignments, contactStates, auditEvents };
+  const mainNavigation: [CampaignView, string][] = [["campaigns", "Campaigns"], ["tasks", "Tasks"], ["callbacks", "Callback List"], ["dashboard", "Reports"], ["training", "Training"]];
+  const campaignNavigation: [CampaignView, string][] = [["overview", "Overview"], ["campaignContacts", "Accounts & Contacts"], ["calling", "Calling"], ["updates", "Updates"], ["dashboard", "Campaign Report"]];
+  const reviewUsers = users.filter((user) => ["review-user-owner", "review-user-campaign-owner", "review-user-caller-1", "review-user-caller-2", "review-user-followup-1"].includes(user.id));
+
+  return <main className={`application-root ${reviewMode ? "has-review-banner" : ""}`}>
+    {reviewMode && <div className="demo-banner review-banner"><div className="review-notice"><strong>REVIEW MODE</strong><span>Sample data only. Calls and external updates are simulated.</span></div><div className="review-controls"><label><span>Review as</span><select value={reviewUserId} onChange={(event) => { setReviewUserId(event.target.value); setContactId(""); setHasCampaignContext(false); navigate("campaigns"); }}>{reviewUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></label><button type="button" className="button secondary compact" onClick={resetReviewData}>Reset Review Data</button></div></div>}
+    <button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="application-sidebar" onClick={() => setMobileNavOpen((open) => !open)}>☰ Menu</button>
+    <div className="app-shell"><aside id="application-sidebar" className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`}><div className="brand-block"><p className="eyebrow">Mammoth Equipment</p><h1>BD Campaign Tool</h1><p>Campaigns, calls and follow-up</p></div><nav className="nav-list" aria-label="Application navigation"><div className="nav-group"><p>Main workspace</p>{mainNavigation.map(([id, label]) => <button type="button" className={view === id && !(id === "dashboard" && hasCampaignContext) ? "active" : ""} key={id} onClick={() => navigate(id)}>{label}{id === "callbacks" && contactStates.some((item) => item.callbackRequired) ? <span className="nav-count">Required</span> : null}</button>)}</div>{hasCampaignContext && <div className="nav-group campaign-nav"><div className="campaign-nav-title"><span>Current campaign</span><strong>{campaign.name}</strong></div>{campaignNavigation.map(([id, label]) => <button type="button" className={view === id ? "active" : ""} key={id} onClick={() => id === "calling" ? startCalling() : id === "campaignContacts" ? openGrid() : navigate(id)}>{label}</button>)}</div>}</nav><div className="agent-card"><span className="avatar">{currentUser.name[0]}</span><div><strong>{currentUser.name}</strong><p>{currentUser.role}</p>{reviewMode ? <span>Review role</span> : signOutPath ? <a href={signOutPath}>Sign out</a> : null}</div></div></aside>
+      <section className="workspace" onClick={() => mobileNavOpen && setMobileNavOpen(false)}>
+        {view === "campaigns" && <Campaigns campaigns={campaigns} contacts={contacts} accounts={accounts} participants={participants} users={users} leaders={calculateLeaderboard(logs, sqls, allCallers)} currentUser={currentUser} reviewMode={reviewMode} onOpen={openCampaign} onCreated={campaignCreated} />}
+        {view === "tasks" && <Tasks {...shared} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} setTasks={setTasks} />}
+        {view === "callbacks" && <Callbacks {...shared} onCall={openCallbackInCalling} onClear={(targetCampaignId: string, id: string) => setGridCallback(id, false, targetCampaignId)} />}
+        {view === "updates" && <Updates campaign={campaign} updates={campaignUpdates} users={users} currentUser={currentUser} setUpdates={setUpdates} />}
+        {view === "overview" && <Overview {...shared} campaign={campaign} campaignUpdates={campaignUpdates} notice={notice} onBack={() => navigate("campaigns")} onStart={startCalling} onOpenGrid={openGrid} onSaveCampaign={saveCampaignEdit} />}
+        {view === "campaignContacts" && <CampaignContactsGrid {...shared} campaign={campaign} initialView={gridPreset} onBack={() => navigate("overview")} onBulkAssign={bulkAssignAccounts} onOpenCalling={openContactInCalling} onCallbackChange={setGridCallback} onReopen={reopenContact} />}
+        {view === "calling" && account && contact && <Calling account={account} accountIndex={accountIndex} accountTotal={campaignAccounts.length} assignments={assignments} campaign={campaign} contact={contact} contacts={availableContacts} isolatedMode={isolatedMode} logs={logs} note={note} selectedOutcome={selectedOutcome} callbackRequired={callbackRequired} saving={savingCall} savedNotice={savedNotice} onOutcomeChange={setSelectedOutcome} onCallbackChange={setCallbackRequired} onSave={() => void saveCall(false)} onSaveNext={() => void saveCall(true)} onMove={(amount) => { if (!confirmDiscard()) return; setAccountIndex(Math.max(0, Math.min(accountIndex + amount, campaignAccounts.length - 1))); setContactId(""); resetCallForm(); }} onNext={() => nextContact()} onSelect={selectContact} onSimulate={() => setSimulationNotice("Simulated call connected. Select an outcome and save; no real call was placed.")} openSql={openSql} phoneType={phoneType} phones={phones} queueNotice={queueNotice} selectedPhone={selectedPhone} setNote={setNote} setPhoneType={setPhoneType} showSql={showSql} setShowSql={setShowSql} sqlRank={sqlRank} setSqlRank={setSqlRank} sqlOpportunity={sqlOpportunity} setSqlOpportunity={setSqlOpportunity} sqlNotes={sqlNotes} setSqlNotes={setSqlNotes} sqlOwnerId={sqlOwnerId} setSqlOwnerId={setSqlOwnerId} followupUsers={followupUsers} submitSql={submitSql} simulationNotice={simulationNotice} users={users} />}
+        {view === "dashboard" && <Reports {...shared} leaders={calculateLeaderboard(logs, sqls, callers, campaign.id)} campaign={campaign} onCampaignChange={(id: string) => { setCampaignId(id); setHasCampaignContext(true); }} />}
+        {view === "training" && <Training onNavigate={navigate} onCampaign={() => { setHasCampaignContext(true); navigate("overview"); }} />}
+      </section>
+    </div>
   </main>;
 }
-
-function Campaigns({campaigns,contacts,accounts,users,leaders,onOpen,onAdd}:{campaigns:Campaign[];contacts:Contact[];accounts:Account[];users:User[];leaders:Leader[];onOpen:(c:Campaign)=>void;onAdd:()=>void}){return <div className="screen"><Header eyebrow="Campaign management" title="Campaigns" copy="Review readiness, ownership and current workload." action={<button className="primary" onClick={onAdd}>+ Add pending campaign</button>}/><section className="campaign-leaderboard"><Header eyebrow="Caller performance" title="Caller leaderboard" copy="Only participants explicitly added as Callers appear here."/><div className="leaderboard-table">{leaders.map((u,i)=><div className="leaderboard-row" key={u.id}><span>{i+1}</span><strong>{u.name}</strong><span>{u.calls} calls</span><span>{u.connects} connects</span><span>{u.sqls} SQLs</span><b>{u.points} pts</b></div>)}</div></section><div className="campaign-table-wrap"><table><thead><tr><th>Campaign</th><th>Market</th><th>Status</th><th>Accounts</th><th>Contacts</th><th>Owner</th><th>Ready</th><th/></tr></thead><tbody>{campaigns.map((c)=><tr key={c.id}><td><strong>{c.name}</strong><span>{c.launchNotes}</span></td><td>{c.targetMarket}</td><td><Badge text={c.status}/><span>{c.expectedStartDate}</span></td><td>{c.accountIds.filter((id)=>byId(accounts,id)).length}</td><td>{contacts.filter((x)=>c.accountIds.includes(x.accountId)).length}</td><td>{userName(users,c.ownerId)}</td><td><Badge text={!c.locked?"Ready":"Locked"}/></td><td><button className="primary" onClick={()=>onOpen(c)}>Open</button></td></tr>)}</tbody></table></div></div>}
-
-function Overview({campaign,accounts,contacts,users,participants,tasks,callbacks,sqls,contactStates,campaignUpdates,notice,onBack,onStart,onOpenGrid}:any){
-  const campaignContacts=contacts.filter((item:Contact)=>campaign.accountIds.includes(item.accountId));
-  const statusCount=(status:CallStatus)=>campaignContacts.filter((item:Contact)=>effectiveCallStatus(contactStates.find((state:CampaignContactState)=>state.campaignId===campaign.id&&state.contactId===item.id),callbacks.find((callback:ScheduledCallback)=>callback.contactId===item.id),new Date("2026-07-13T14:00:00"))===status).length;
-  const summaries=[["Total Accounts",campaign.accountIds.length,"All Campaign Contacts"],["Total Contacts",campaignContacts.length,"All Campaign Contacts"],["Not Started",statusCount("Not Started"),"Not Started"],["Connected",statusCount("Connected"),"Connected"],["Not Connected",statusCount("Not Connected"),"Not Connected"],["Voicemail",statusCount("Voicemail"),"Voicemail"],["Callbacks Required",statusCount("Callback"),"Callbacks Required"],["Invalid",statusCount("Invalid"),"Invalid"],["SQLs Generated",sqls.filter((item:SalesQualifiedLead)=>item.campaignId===campaign.id).length,"SQLs Generated"],["Open Tasks",tasks.filter((item:FollowUpTask)=>item.campaignId===campaign.id&&!["Completed","Cancelled"].includes(item.status)).length,"All Campaign Contacts"]] as [string,number,string][];
-  return <div className="screen"><div className="hero-row"><div><button className="back-label" onClick={onBack}>← All campaigns</button><h2>{campaign.name}</h2><p>{campaign.summary}</p></div><div className="row-buttons"><button onClick={()=>onOpenGrid("All Campaign Contacts")}>Accounts &amp; Contacts</button>{!campaign.locked&&<button className="primary" onClick={onStart}>Enter calling workflow</button>}</div></div>{notice&&<div className="readiness-message"><strong>Campaign locked</strong><p>{notice}</p></div>}<div className="campaign-summary-grid">{summaries.map(([label,value,preset])=><button className="summary-card" key={label} onClick={()=>onOpenGrid(preset)}><span>{label}</span><strong>{value}</strong></button>)}</div><div className="overview-grid overview-wide"><section><h3>Campaign team</h3><p>Campaign team is managed through Edit campaign.</p></section><section><h3>Product SME</h3>{campaign.productSme?<dl className="details-list"><div><dt>Name</dt><dd>{campaign.productSme.name}</dd></div><div><dt>Expertise</dt><dd>{campaign.productSme.title}</dd></div><div><dt>Contact</dt><dd>{campaign.productSme.email} · {campaign.productSme.phone}</dd></div><div><dt>Availability</dt><dd>{campaign.productSme.availability}</dd></div><div><dt>Preferred</dt><dd>{campaign.productSme.preferredContactMethod}</dd></div></dl>:<p className="muted">No Product SME configured.</p>}</section><section><h3>Pinned Campaign Updates</h3><UpdateList updates={campaignUpdates.filter((u:CampaignUpdate)=>u.pinned)} users={users}/></section><section><h3>Recent activity</h3><div className="history-list">{sqls.filter((s:SalesQualifiedLead)=>s.campaignId===campaign.id).map((s:SalesQualifiedLead)=><article key={s.id}><strong>SQL · {contactLabel(contacts,s.contactId)}</strong><span>Assigned to {userName(users,s.assignedUserId)}</span></article>)}{tasks.filter((t:FollowUpTask)=>t.campaignId===campaign.id).slice(0,3).map((t:FollowUpTask)=><article key={t.id}><strong>Task · {t.title}</strong><span>{t.status} · {accountName(accounts,t.accountId)}</span></article>)}</div></section></div></div>
-}
-
-function CampaignContactsGrid({campaign,accounts,contacts,users,currentUser,participants,assignments,contactStates,callbacks,sqls,auditEvents,initialView,onBack,onBulkAssign,onOpenCalling,onStatusChange,onCallbackChange}:any){
-  const manager=canManageAccountAssignments(currentUser,campaign), campaignAccounts=accounts.filter((item:Account)=>campaign.accountIds.includes(item.id)), campaignContacts=contacts.filter((item:Contact)=>campaign.accountIds.includes(item.accountId));
-  const [quickView,setQuickView]=useState(initialView||(manager?"All Campaign Contacts":"My Calling List")),[search,setSearch]=useState(""),[accountFilter,setAccountFilter]=useState("All"),[callerFilter,setCallerFilter]=useState("All"),[statusFilter,setStatusFilter]=useState("All"),[callbackFilter,setCallbackFilter]=useState("All"),[sqlFilter,setSqlFilter]=useState("All"),[sort,setSort]=useState("Account"),[grouped,setGrouped]=useState(true),[page,setPage]=useState(1);
-  const [selectedContacts,setSelectedContacts]=useState<Set<string>>(new Set()),[detailId,setDetailId]=useState(""),[saveState,setSaveState]=useState<"Saved"|"Saving"|"Error saving">("Saved"),[assignmentOpen,setAssignmentOpen]=useState(false),[selectedAccounts,setSelectedAccounts]=useState<Set<string>>(new Set()),[selectedCaller,setSelectedCaller]=useState(""),[accountSearch,setAccountSearch]=useState(""),[assignmentFilter,setAssignmentFilter]=useState("All"),[assignmentResult,setAssignmentResult]=useState("");
-  useEffect(()=>{setQuickView(initialView||(manager?"All Campaign Contacts":"My Calling List"));setPage(1)},[initialView,manager]);
-  useEffect(()=>{const warn=(event:BeforeUnloadEvent)=>{if(saveState==="Saving"){event.preventDefault();event.returnValue="Unsaved Campaign grid changes remain."}};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn)},[saveState]);
-  const stateFor=(contactId:string)=>contactStates.find((item:CampaignContactState)=>item.campaignId===campaign.id&&item.contactId===contactId), callbackFor=(contactId:string)=>callbacks.find((item:ScheduledCallback)=>item.contactId===contactId&&["Scheduled","Available to Call"].includes(item.status));
-  const statusFor=(contactId:string)=>effectiveCallStatus(stateFor(contactId),callbackFor(contactId),new Date("2026-07-13T14:00:00"));
-  const assigneeFor=(contact:Contact)=>inheritedCallerId(contact,campaign.id,assignments), sqlFor=(contactId:string)=>sqlStatusForContact(sqls.filter((item:SalesQualifiedLead)=>item.campaignId===campaign.id),contactId);
-  let filtered:Contact[]=campaignContacts.filter((contact:Contact)=>{const account=byId(accounts as Account[],contact.accountId), assignee=assigneeFor(contact), status=statusFor(contact.id), sql=sqlFor(contact.id);const text=`${account?.name} ${contactName(contact)} ${contact.title}`.toLowerCase();return text.includes(search.toLowerCase())&&(accountFilter==="All"||contact.accountId===accountFilter)&&(callerFilter==="All"||assignee===callerFilter)&&(statusFilter==="All"||status===statusFilter)&&(callbackFilter==="All"||(callbackFilter==="Yes")===Boolean(callbackFor(contact.id)))&&(sqlFilter==="All"||(sqlFilter==="No SQL"?sql.count===0:sql.count>0))&&(quickView==="All Campaign Contacts"||quickView==="My Calling List"&&assignee===currentUser.id||quickView==="Unassigned Accounts"&&!assignee||quickView==="Callbacks Required"&&Boolean(callbackFor(contact.id))||quickView==="SQLs Generated"&&sql.count>0||callStatuses.includes(quickView as CallStatus)&&status===quickView);});
-  filtered=[...filtered].sort((a,b)=>sort==="Contact"?contactName(a).localeCompare(contactName(b)):sort==="Call Status"?statusFor(a.id).localeCompare(statusFor(b.id)):accountName(accounts,a.accountId).localeCompare(accountName(accounts,b.accountId))||contactName(a).localeCompare(contactName(b)));
-  const pageSize=25,pages=Math.max(1,Math.ceil(filtered.length/pageSize)),visible=filtered.slice((page-1)*pageSize,page*pageSize),detail=byId(contacts as Contact[],detailId),detailSqls=sqls.filter((item:SalesQualifiedLead)=>item.contactId===detailId),detailAudit=auditEvents.filter((item:AuditEvent)=>item.contactId===detailId).slice(0,8);
-  const assignmentAccounts=campaignAccounts.filter((account:Account)=>account.name.toLowerCase().includes(accountSearch.toLowerCase())&&(assignmentFilter==="All"||(assignmentFilter==="Unassigned"?!accountAssigneeId(assignments,campaign.id,account.id):accountAssigneeId(assignments,campaign.id,account.id)===assignmentFilter)));
-  function save(action:()=>void){try{setSaveState("Saving");action();window.setTimeout(()=>setSaveState("Saved"),250)}catch{setSaveState("Error saving")}}
-  function applyAssignment(clear=false){const ids=[...selectedAccounts];if(!ids.length)return;const contactCount=campaignContacts.filter((item:Contact)=>ids.includes(item.accountId)).length, caller=clear?undefined:selectedCaller;if(!clear&&!caller)return;const message=clear?`Clear assignments for ${ids.length} Accounts and ${contactCount} Contacts?`:`Assign ${ids.length} Accounts and ${contactCount} Contacts to ${userName(users,caller)}?`;if(!window.confirm(message))return;const result=onBulkAssign(ids,caller);setAssignmentResult(`${result.accountsUpdated} Accounts updated · ${result.contactsUpdated} Contacts updated · ${result.errors} errors · ${result.skipped} skipped`);setSelectedAccounts(new Set());}
-  return <div className="screen campaign-contacts-screen"><Header eyebrow={campaign.name} title="Accounts & Contacts" copy="The shared Campaign working list. Account assignment, callbacks, Calling and SQL status all use these same records." action={<div className="row-buttons"><span className={`save-state save-${saveState.toLowerCase().replace(" ","-")}`}>{saveState}</span>{manager&&<button className="primary" onClick={()=>setAssignmentOpen(!assignmentOpen)}>Assign Accounts</button>}</div>}/><button className="back-label" onClick={onBack}>← Campaign overview</button><Tabs values={["My Calling List","All Campaign Contacts","Unassigned Accounts","Callbacks Required","SQLs Generated"]} value={quickView} setValue={(value)=>{setQuickView(value);setPage(1)}}/>
-    <div className="campaign-grid-filters"><label>Search<input value={search} onChange={(event)=>{setSearch(event.target.value);setPage(1)}} placeholder="Account, Contact or title"/></label><Select label="Account" value={accountFilter} set={setAccountFilter} options={campaignAccounts.map((item:Account)=>[item.id,item.name])}/><Select label="Assigned Caller" value={callerFilter} set={setCallerFilter} options={users.map((item:User)=>[item.id,item.name])}/><Select label="Call Status" value={statusFilter} set={setStatusFilter} options={callStatuses.map((item)=>[item,item])}/><Select label="Callback Required" value={callbackFilter} set={setCallbackFilter} options={[["Yes","Yes"],["No","No"]]}/><Select label="SQL Status" value={sqlFilter} set={setSqlFilter} options={[["Has SQL","Has SQL"],["No SQL","No SQL"]]}/><label>Sort<select value={sort} onChange={(event)=>setSort(event.target.value)}><option>Account</option><option>Contact</option><option>Call Status</option></select></label><label className="check-row compact-check"><input type="checkbox" checked={grouped} onChange={(event)=>setGrouped(event.target.checked)}/>Group by Account</label></div>
-    {assignmentOpen&&manager&&<section className="account-assignment-panel"><div className="assignment-panel-header"><div><h3>Mass Account assignment</h3><p>Assignments automatically apply to every Contact in each Account.</p></div><button onClick={()=>setAssignmentOpen(false)}>Close</button></div><div className="filters"><label>Search Accounts<input value={accountSearch} onChange={(event)=>setAccountSearch(event.target.value)}/></label><Select label="Filter by Caller" value={assignmentFilter} set={setAssignmentFilter} options={[["Unassigned","Unassigned"],...users.map((item:User)=>[item.id,item.name])]}/><label>Assign to Caller<select value={selectedCaller} onChange={(event)=>setSelectedCaller(event.target.value)}><option value="">Choose Caller</option>{users.filter((item:User)=>participants.some((part:CampaignParticipant)=>part.campaignId===campaign.id&&part.userId===item.id&&part.participationType==="Caller"&&part.active)).map((item:User)=><option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div><div className="assignment-toolbar"><button onClick={()=>setSelectedAccounts(new Set(assignmentAccounts.map((item:Account)=>item.id)))}>Select all filtered Accounts</button><span>{selectedAccounts.size} selected</span><button className="primary" disabled={!selectedCaller||!selectedAccounts.size} onClick={()=>applyAssignment(false)}>Assign / Reassign</button><button disabled={!selectedAccounts.size} onClick={()=>applyAssignment(true)}>Clear assignments</button></div><div className="assignment-table-wrap"><table><thead><tr><th>Choose</th><th>Account</th><th>Contacts</th><th>Current Assigned Caller</th><th>Assignment status</th></tr></thead><tbody>{assignmentAccounts.map((item:Account)=>{const assigned=accountAssigneeId(assignments,campaign.id,item.id);return <tr key={item.id}><td><input aria-label={`Select ${item.name}`} type="checkbox" checked={selectedAccounts.has(item.id)} onChange={(event)=>setSelectedAccounts((current)=>{const next=new Set(current);if(event.target.checked)next.add(item.id);else next.delete(item.id);return next})}/></td><td>{item.name}</td><td>{campaignContacts.filter((contact:Contact)=>contact.accountId===item.id).length}</td><td>{userName(users,assigned)}</td><td><Badge text={assigned?"Assigned":"Unassigned"}/></td></tr>})}</tbody></table></div>{assignmentResult&&<div className="assignment-result">{assignmentResult}</div>}</section>}
-    <div className="campaign-grid-meta"><span>{filtered.length} Contacts · {campaignAccounts.length} Accounts</span><span>{selectedContacts.size} selected</span></div><div className="campaign-grid-wrap"><table className="campaign-contact-grid"><thead><tr><th><input aria-label="Select visible Contacts" type="checkbox" checked={visible.length>0&&visible.every((item:Contact)=>selectedContacts.has(item.id))} onChange={(event)=>setSelectedContacts((current)=>{const next=new Set(current);for(const item of visible)event.target.checked?next.add(item.id):next.delete(item.id);return next})}/> Account</th><th>Contact</th><th>Job Title</th><th>Assigned Caller</th><th>Callback Required</th><th>Call Status</th><th>SQL Status</th></tr></thead><tbody>{visible.map((item:Contact,index:number)=>{const assigned=assigneeFor(item),status=statusFor(item.id),sql=sqlFor(item.id),editable=canEditCallingFields(currentUser,campaign,item,assignments,participants),showGroup=grouped&&(index===0||visible[index-1].accountId!==item.accountId);return <FragmentRows key={item.id} group={showGroup?accountName(accounts,item.accountId):undefined}><tr><td><label className="grid-account-cell"><input aria-label={`Select ${contactName(item)}`} type="checkbox" checked={selectedContacts.has(item.id)} onChange={(event)=>setSelectedContacts((current)=>{const next=new Set(current);event.target.checked?next.add(item.id):next.delete(item.id);return next})}/><span>{accountName(accounts,item.accountId)}</span></label></td><td><button className="contact-link" onClick={()=>setDetailId(item.id)}>{contactName(item)}</button>{editable&&<button className="open-calling-link" onClick={()=>onOpenCalling(item.id)}>Open in Calling</button>}</td><td>{item.title}</td><td>{manager?<button className="assignment-link" onClick={()=>{setAssignmentOpen(true);setSelectedAccounts(new Set([item.accountId]))}}>{userName(users,assigned)}</button>:userName(users,assigned)}</td><td><select aria-label={`Callback Required for ${contactName(item)}`} value={callbackFor(item.id)?"Yes":"No"} disabled={!editable} onChange={(event)=>save(()=>onCallbackChange(item.id,event.target.value==="Yes"))}><option>Yes</option><option>No</option></select></td><td><select aria-label={`Call Status for ${contactName(item)}`} value={status} disabled={!editable||status==="Callback"} onChange={(event)=>save(()=>onStatusChange(item.id,event.target.value as CallStatus))}>{callStatuses.map((value)=><option key={value}>{value}</option>)}</select></td><td><button className="sql-status-link" onClick={()=>setDetailId(item.id)}>{sql.label}{sql.count>1?` (${sql.count})`:""}</button></td></tr></FragmentRows>})}</tbody></table></div><div className="pagination"><button disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page} of {pages}</span><button disabled={page>=pages} onClick={()=>setPage(page+1)}>Next</button></div>
-    {detail&&<section className="grid-detail-panel"><div className="assignment-panel-header"><div><p className="eyebrow">Contact detail</p><h3>{contactName(detail)}</h3><p>{accountName(accounts,detail.accountId)} · {detail.title}</p></div><button onClick={()=>setDetailId("")}>Close</button></div><div className="detail-columns"><div><h4>Contact and callback</h4><p>{detail.email}</p>{phoneOptions(detail).map((phone)=><p key={phone.type}>{phone.type}: {phone.number}{phone.extension?` ext. ${phone.extension}`:""}</p>)}{callbackFor(detail.id)?<div className="callback-return"><strong>Callback {effectiveCallbackStatus(callbackFor(detail.id),new Date("2026-07-13T14:00:00"))}</strong><p>{callbackFor(detail.id)?.callbackDate} {callbackFor(detail.id)?.callbackTime}</p><p>{callbackFor(detail.id)?.reason}</p></div>:<p className="muted">No active callback.</p>}<button className="primary" disabled={!canEditCallingFields(currentUser,campaign,detail,assignments,participants)} onClick={()=>onOpenCalling(detail.id)}>Open in Calling</button></div><div><h4>Related SQLs</h4>{detailSqls.length?detailSqls.map((sql:SalesQualifiedLead)=><article className="mini-card" key={sql.id}><strong>{sql.status??"Submitted"} · {sql.rank}</strong><p>{sql.additionalNotes||sql.opportunityNeed}</p>{sql.requiredTaskId&&<span>Follow-up Task: {sql.requiredTaskId}</span>}</article>):<p className="muted">No SQL</p>}</div><div><h4>Audit history</h4>{detailAudit.length?detailAudit.map((event:AuditEvent)=><article className="mini-card" key={event.id}><strong>{event.fieldChanged}: {event.previousValue} → {event.newValue}</strong><p>{event.source} · {userName(users,event.userId)}</p><span>{new Date(event.timestamp).toLocaleString()}</span></article>):<p className="muted">No changes recorded.</p>}</div></div></section>}
-  </div>
-}
-
-function FragmentRows({group,children}:{group?:string;children:React.ReactNode}){return <>{group&&<tr className="account-group-row"><td colSpan={7}>{group}</td></tr>}{children}</>}
-
-function TeamChecks({label,users,selected,onToggle}:{label:string;users:User[];selected:Set<string>;onToggle:(id:string)=>void}){return <fieldset><legend>{label}</legend>{users.map((u)=><label className="check-row" key={u.id}><input type="checkbox" checked={selected.has(u.id)} onChange={()=>onToggle(u.id)}/>{u.name}</label>)}</fieldset>}
-
-function Calling(p:any){
-  const history=p.logs.filter((log:CallLog)=>log.contactId===p.contact.id);
-  return <div className="calling-workspace">
-    <aside className="account-panel">
-      <p className="eyebrow">Account {p.accountIndex+1} of {p.accountTotal}</p><h2>{p.account.name}</h2><Badge text={p.account.status}/><p>{p.account.industry}</p><p><strong>Assigned:</strong> {userName(p.users,accountAssigneeId(p.assignments,p.campaign.id,p.account.id))}</p>
-      <div className="account-nav"><button disabled={!p.accountIndex} onClick={()=>p.onMove(-1)}>← Previous</button><button disabled={p.accountIndex===p.accountTotal-1} onClick={()=>p.onMove(1)}>Next →</button></div>
-      <section><h3>Account history</h3>{p.account.history.map((item:string)=><p className="history-line" key={item}>{item}</p>)}</section>
-    </aside>
-    <aside className="contact-panel contact-queue-panel">
-      <p className="eyebrow">Available Contacts</p><h3>{p.contacts.length} in the current Account queue</h3>
-      <div className="contact-picker expanded-contact-picker">{p.contacts.map((item:Contact&{campaignCallStatus?:CallStatus})=>{const callback=p.callbacks.find((candidate:ScheduledCallback)=>candidate.contactId===item.id&&["Scheduled","Available to Call"].includes(candidate.status));return <button className={item.id===p.contact.id?"selected":""} key={item.id} onClick={()=>p.onSelect(item.id)}><span><strong>{contactName(item)}</strong><small>{item.title}</small><small>Assigned Caller: {userName(p.users,accountAssigneeId(p.assignments,p.campaign.id,item.accountId))}</small><small>Status: {item.campaignCallStatus??"Not Started"}</small></span>{callback&&<i className="callback-badge">Scheduled Callback</i>}</button>})}</div>
-    </aside>
-    <section className="call-main-panel">
-      <div className="call-header"><div><p className="eyebrow">Selected Contact</p><h2>{contactName(p.contact)}</h2><p>{p.contact.title} · {p.contact.email}</p></div><button className="primary next-contact-button" onClick={p.onNext}>Next Contact →</button></div>
-      {p.queueNotice&&<div className="readiness-message" role="status"><strong>Calling queue</strong><p>{p.queueNotice}</p></div>}
-      {p.currentCallback&&<div className="callback-return"><strong>Scheduled Callback · Due {p.currentCallback.callbackDate} {p.currentCallback.callbackTime}</strong><p>{p.currentCallback.reason}</p><p>Previous: {p.currentCallback.previousCallResult} — {p.currentCallback.previousCallNotes}</p><span>Use {p.currentCallback.phoneType}: {p.currentCallback.phoneNumber}</span></div>}
-      {p.isolatedMode&&<div className="demo-safety-note"><strong>Simulation only</strong><p>{p.simulationNotice||"Choose a phone-number card to simulate a call. No external calls or writes occur in review mode."}</p></div>}
-      <div className="phone-grid">{p.phones.map((phone:any)=>p.isolatedMode?<button className={`phone-number-card ${p.phoneType===phone.type?"selected":""}`} key={phone.type} onClick={()=>{p.setPhoneType(phone.type);p.onSimulate();}}><span>{phone.type}</span><strong>{phone.number}</strong>{phone.extension&&<small>Extension {phone.extension}</small>}</button>:<a className={`phone-number-card ${p.phoneType===phone.type?"selected":""}`} href={createTelLink(phone.number)} key={phone.type} onClick={()=>p.setPhoneType(phone.type)}><span>{phone.type}</span><strong>{phone.number}</strong>{phone.extension&&<small>Extension {phone.extension}</small>}</a>)}</div>
-      <label>Call notes<textarea value={p.note} onChange={(event)=>p.setNote(event.target.value)} /></label>
-      <div className="quick-actions"><button className="connected" onClick={()=>p.onLog("Connected")}>Complete · Connected</button><button onClick={()=>p.onLog("Not connected")}>Not connected</button><button onClick={()=>p.onLog("Voicemail")}>Voicemail</button><button onClick={()=>p.setShowCallback(!p.showCallback)}>Schedule Callback</button><button onClick={p.openSql}>Create SQL</button><button onClick={()=>p.onLog("Unavailable")}>Contact unavailable</button><button onClick={()=>p.onLog("Invalid number")}>Invalid number</button></div>
-      {p.showCallback&&<section className="inline-form"><Header eyebrow="Calling queue" title="Schedule Callback" copy="This removes the Contact from the immediate queue until it is due."/><div className="form-grid"><label>Date<input type="date" value={p.callbackDate} onChange={(event)=>p.setCallbackDate(event.target.value)}/></label><label>Time (optional)<input type="time" value={p.callbackTime} onChange={(event)=>p.setCallbackTime(event.target.value)}/></label><label className="span-2">Reason<textarea value={p.callbackReason} onChange={(event)=>p.setCallbackReason(event.target.value)}/></label></div><button className="primary" disabled={!p.callbackDate||!p.callbackReason.trim()||!p.selectedPhone} onClick={p.scheduleCallback}>Save Scheduled Callback</button></section>}
-      {p.showSql&&<section className="inline-form sql-form"><Header eyebrow="Qualified handoff" title="Create SQL"/><div className="form-grid"><label className="span-2">SQL Notes<textarea value={p.sqlNotes} onChange={(event)=>p.setSqlNotes(event.target.value)}/></label><label>SQL Priority<select value={p.sqlRank} onChange={(event)=>p.setSqlRank(event.target.value)}><option>Gold</option><option>Silver</option><option>Bronze</option></select></label></div><button className="primary" disabled={!canSubmitSql({additionalNotes:p.sqlNotes})} onClick={p.submitSql}>Save SQL</button></section>}
-      <section><h3>Call history</h3><div className="history-list">{history.map((log:CallLog)=><article key={log.id}><strong>{log.result}</strong><span>{log.phoneType} · {log.phoneNumber} · {new Date(log.timestamp).toLocaleString()}</span><p>{log.note}</p></article>)}</div></section>
-    </section>
-  </div>;
-}
-
-function Tasks({tasks,setTasks,accounts,contacts,campaigns,sqls,users,currentUser,selectedTaskId,setSelectedTaskId}:any){const [scope,setScope]=useState("My Tasks"),[assigned,setAssigned]=useState("All"),[campaign,setCampaign]=useState("All"),[account,setAccount]=useState("All"),[contact,setContact]=useState("All"),[sql,setSql]=useState("All"),[type,setType]=useState("All"),[priority,setPriority]=useState("All"),[status,setStatus]=useState("All"),[location,setLocation]=useState("All"),[sync,setSync]=useState("All"),[due,setDue]=useState("");const filtered=tasks.filter((t:FollowUpTask)=>scope==="My Tasks"?t.assignedUserId===currentUser.id:scope==="Overdue"?isOverdue(t):scope==="Due Soon"?t.dueDate>=today&&t.dueDate<="2026-07-20"&&!['Completed','Cancelled'].includes(t.status):scope==="Completed"?t.status==="Completed":true).filter((t:FollowUpTask)=>(assigned==="All"||t.assignedUserId===assigned)&&(campaign==="All"||t.campaignId===campaign)&&(account==="All"||t.accountId===account)&&(contact==="All"||t.contactId===contact)&&(sql==="All"||t.sqlId===sql)&&(type==="All"||t.taskType===type)&&(priority==="All"||t.priority===priority)&&(status==="All"||t.status===status)&&(location==="All"||t.taskLocation===location)&&(sync==="All"||t.salesforceSyncStatus===sync)&&(!due||t.dueDate===due));const selected=byId(tasks,selectedTaskId);return <div className="screen"><Header eyebrow="Central work queue" title="Tasks" copy="Regular follow-up work stays separate from Scheduled Callbacks." action={<button className="primary" onClick={()=>alert("Create Task is available from Campaign, Account, Contact, SQL and completed-call context in this v1 workflow.")}>+ Create Task</button>}/><Tabs values={["My Tasks","All Campaign Tasks","Overdue","Due Soon","Completed"]} value={scope} setValue={setScope}/><div className="filters dense"><Select label="Assigned" value={assigned} set={setAssigned} options={users.map((u:User)=>[u.id,u.name])}/><Select label="Campaign" value={campaign} set={setCampaign} options={campaigns.map((c:Campaign)=>[c.id,c.name])}/><Select label="Account" value={account} set={setAccount} options={accounts.map((a:Account)=>[a.id,a.name])}/><Select label="Contact" value={contact} set={setContact} options={contacts.map((c:Contact)=>[c.id,contactName(c)])}/><Select label="Related SQL" value={sql} set={setSql} options={sqls.map((s:SalesQualifiedLead)=>[s.id,s.id])}/><Select label="Type" value={type} set={setType} options={taskTypes.map((x)=>[x,x])}/><Select label="Priority" value={priority} set={setPriority} options={['High','Medium','Low'].map((x)=>[x,x])}/><Select label="Status" value={status} set={setStatus} options={['Open','In Progress','Completed','Cancelled'].map((x)=>[x,x])}/><label>Due date<input type="date" value={due} onChange={(e)=>setDue(e.target.value)}/></label><Select label="Location" value={location} set={setLocation} options={['Local App','Salesforce'].map((x)=>[x,x])}/><Select label="Sync" value={sync} set={setSync} options={['Local Only','Not Connected','Synced'].map((x)=>[x,x])}/></div><div className="master-detail"><div className="task-list">{filtered.map((t:FollowUpTask)=><button className={selectedTaskId===t.id?"selected":""} key={t.id} onClick={()=>setSelectedTaskId(t.id)}><span><strong>{t.title}</strong><small>{userName(users,t.assignedUserId)} · {accountName(accounts,t.accountId)} · {contactLabel(contacts,t.contactId)}</small><small>{t.taskType}</small></span><span><Badge text={isOverdue(t)?"Overdue":t.status}/><small>Due {t.dueDate}</small></span></button>)}</div>{selected&&<section className="detail-panel"><Header eyebrow={selected.taskType} title={selected.title} copy={selected.description}/><dl className="details-list"><div><dt>Assigned</dt><dd>{userName(users,selected.assignedUserId)}</dd></div><div><dt>Campaign</dt><dd>{byId(campaigns,selected.campaignId)?.name}</dd></div><div><dt>Account / Contact</dt><dd>{accountName(accounts,selected.accountId)} · {contactLabel(contacts,selected.contactId)}</dd></div><div><dt>Related SQL</dt><dd>{selected.sqlId??"—"}</dd></div><div><dt>Priority / due</dt><dd>{selected.priority} · {selected.dueDate}</dd></div><div><dt>Location / sync</dt><dd>{selected.taskLocation} · {selected.salesforceSyncStatus}</dd></div></dl><div className="row-buttons"><button onClick={()=>setTasks((items:FollowUpTask[])=>items.map((t)=>t.id===selected.id?{...t,status:"In Progress",updatedAt:new Date().toISOString()}:t))}>Start</button><button className="primary" onClick={()=>setTasks((items:FollowUpTask[])=>items.map((t)=>t.id===selected.id?{...t,status:"Completed",completedAt:new Date().toISOString(),updatedAt:new Date().toISOString()}:t))}>Complete</button></div></section>}</div></div>}
-
-function Callbacks({callbacks,setCallbacks,accounts,contacts,campaigns,users,currentUser,onCall}:any){const [scope,setScope]=useState("My Callbacks"),[caller,setCaller]=useState("All"),[campaign,setCampaign]=useState("All"),[status,setStatus]=useState("All"),[date,setDate]=useState("");const normalized=callbacks.map((c:ScheduledCallback)=>({...c,status:effectiveCallbackStatus(c,new Date("2026-07-13T14:00:00"))}));const filtered=normalized.filter((c:ScheduledCallback)=>scope==="My Callbacks"?c.assignedCallerId===currentUser.id:scope==="Available Now"?c.status==="Available to Call"&&!callbackIsOverdue(c,new Date("2026-07-13T14:00:00")):scope==="Upcoming"?c.status==="Scheduled":scope==="Overdue"?callbackIsOverdue(c,new Date("2026-07-13T14:00:00")):scope==="Completed"?c.status==="Completed":true).filter((c:ScheduledCallback)=>(caller==="All"||c.assignedCallerId===caller)&&(campaign==="All"||c.campaignId===campaign)&&(status==="All"||c.status===status)&&(!date||c.callbackDate===date));return <div className="screen"><Header eyebrow="Return-to-call queue" title="Scheduled Callbacks" copy="Callbacks return Contacts to calling when due; they never appear as ordinary Tasks."/><Tabs values={["My Callbacks","Available Now","Upcoming","Overdue","Completed"]} value={scope} setValue={setScope}/><div className="filters"><Select label="Caller" value={caller} set={setCaller} options={users.map((u:User)=>[u.id,u.name])}/><Select label="Campaign" value={campaign} set={setCampaign} options={campaigns.map((c:Campaign)=>[c.id,c.name])}/><Select label="Status" value={status} set={setStatus} options={['Scheduled','Available to Call','Completed','Rescheduled','Cancelled'].map((x)=>[x,x])}/><label>Date<input type="date" value={date} onChange={(e)=>setDate(e.target.value)}/></label></div><div className="assignment-grid">{filtered.map((c:ScheduledCallback)=><article key={c.id} className={callbackIsOverdue(c,new Date("2026-07-13T14:00:00"))?"overdue-card":""}><Badge text={callbackIsOverdue(c,new Date("2026-07-13T14:00:00"))?"Overdue":c.status}/><h3>{contactLabel(contacts,c.contactId)}</h3><p>{accountName(accounts,c.accountId)} · {byId(campaigns,c.campaignId)?.name}</p><p><strong>{c.callbackDate} {c.callbackTime}</strong> · {c.phoneType} {c.phoneNumber}</p><p>{c.reason}</p><small>Previous: {c.previousCallResult} — {c.previousCallNotes}</small><p>Assigned Caller: <strong>{userName(users,c.assignedCallerId)}</strong></p><div className="row-buttons">{c.status==="Available to Call"&&<button className="primary" onClick={()=>onCall(c)}>Call now</button>}{["Scheduled","Available to Call"].includes(c.status)&&<><button onClick={()=>setCallbacks((items:ScheduledCallback[])=>items.map((x)=>x.id===c.id?{...x,status:"Rescheduled",updatedAt:new Date().toISOString()}:x))}>Reschedule</button><button onClick={()=>setCallbacks((items:ScheduledCallback[])=>items.map((x)=>x.id===c.id?{...x,status:"Cancelled",updatedAt:new Date().toISOString()}:x))}>Cancel</button></>}</div></article>)}</div></div>}
-
-function Updates({campaign,updates,users,currentUser,setUpdates}:{campaign:Campaign;updates:CampaignUpdate[];users:User[];currentUser:User;setUpdates:any}){const [title,setTitle]=useState(""),[message,setMessage]=useState(""),[category,setCategory]=useState<UpdateCategory>("General Update");return <div className="screen"><Header eyebrow={campaign.name} title="Campaign Updates" copy="Persistent announcements, questions, SME answers and calling guidance."/><section className="inline-form"><div className="form-grid"><label>Title<input value={title} onChange={(e)=>setTitle(e.target.value)}/></label><label>Category<select value={category} onChange={(e)=>setCategory(e.target.value as UpdateCategory)}>{updateCategories.map((x)=><option key={x}>{x}</option>)}</select></label><label className="span-2">Message<textarea value={message} onChange={(e)=>setMessage(e.target.value)}/></label></div><button className="primary" disabled={!title.trim()||!message.trim()} onClick={()=>{setUpdates((items:CampaignUpdate[])=>[{id:`update-${Date.now()}`,campaignId:campaign.id,title,message,authorUserId:currentUser.id,createdAt:new Date().toISOString(),category,pinned:false},...items]);setTitle("");setMessage("")}}>Post update</button></section><div className="updates-feed">{updates.map((u)=><article key={u.id}><div><Badge text={u.category}/>{u.pinned&&<Badge text="Pinned"/>}</div><h3>{u.title}</h3><p>{u.message}</p><span>{userName(users,u.authorUserId)} · {new Date(u.createdAt).toLocaleString()}</span>{currentUser.role==="System Admin"&&<div className="row-buttons"><button onClick={()=>setUpdates((items:CampaignUpdate[])=>items.map((x)=>x.id===u.id?{...x,pinned:!x.pinned,editedAt:new Date().toISOString()}:x))}>{u.pinned?"Unpin":"Pin"}</button><button onClick={()=>setUpdates((items:CampaignUpdate[])=>items.filter((x)=>x.id!==u.id))}>Remove</button></div>}</article>)}</div></div>}
-
-function Reports({campaign,leaders,tasks,callbacks,sqls,users}:any){const campaignTasks=tasks.filter((t:FollowUpTask)=>t.campaignId===campaign.id), campaignCallbacks=callbacks.filter((c:ScheduledCallback)=>c.campaignId===campaign.id);return <div className="screen"><Header eyebrow={campaign.name} title="Reports" copy="Caller performance, follow-up work and callback performance remain separate."/><div className="report-grid"><section><h3>Caller report</h3><div className="leaderboard">{leaders.map((u:Leader,i:number)=><article key={u.id}><span>{i+1}</span><div><strong>{u.name}</strong><p>{u.calls} calls · {u.connects} connects · {u.sqls} SQLs</p></div><b>{u.points} pts</b></article>)}</div></section><section><h3>Follow-up report</h3><Metric label="Open Tasks" value={campaignTasks.filter((t:FollowUpTask)=>['Open','In Progress'].includes(t.status)).length}/><Metric label="Overdue Tasks" value={campaignTasks.filter(isOverdue).length}/><Metric label="Completed Tasks" value={campaignTasks.filter((t:FollowUpTask)=>t.status==='Completed').length}/><div className="history-list">{users.map((u:User)=><article key={u.id}><strong>{u.name}</strong><span>{campaignTasks.filter((t:FollowUpTask)=>t.assignedUserId===u.id&&t.status!=='Completed').length} open · {campaignTasks.filter((t:FollowUpTask)=>t.assignedUserId===u.id&&isOverdue(t)).length} overdue</span></article>)}</div></section><section><h3>Scheduled Callback report</h3><Metric label="Scheduled" value={campaignCallbacks.filter((c:ScheduledCallback)=>c.campaignId===campaign.id&&c.status==='Scheduled').length}/><Metric label="Available" value={campaignCallbacks.filter((c:ScheduledCallback)=>effectiveCallbackStatus(c,new Date('2026-07-13T14:00:00'))==='Available to Call').length}/><Metric label="Overdue" value={campaignCallbacks.filter((c:ScheduledCallback)=>callbackIsOverdue(c,new Date('2026-07-13T14:00:00'))).length}/><Metric label="Completed" value={campaignCallbacks.filter((c:ScheduledCallback)=>c.status==='Completed').length}/></section><section><h3>SQL status</h3><Metric label="Assigned SQLs" value={sqls.filter((s:SalesQualifiedLead)=>s.campaignId===campaign.id).length}/></section></div></div>}
-
-function Training(){return <div className="screen training-screen"><Header eyebrow="Caller enablement" title="Training centre" copy="Use Tasks for follow-up work, Scheduled Callbacks for return-to-call timing, and SQL Notes for qualified opportunities."/><div className="feature-grid"><article><span>01</span><h3>Campaign roles</h3><p>Owners manage; Callers call; Follow-up Assignees complete assigned work.</p></article><article><span>02</span><h3>Scheduled Callbacks</h3><p>Remove a Contact from the immediate queue and return it when due.</p></article><article><span>03</span><h3>SQL handoff</h3><p>Capture qualification details in SQL Notes. Create a follow-up Task separately if needed.</p></article><article><span>04</span><h3>Salesforce Phase 1</h3><p>Local records are Salesforce-shaped, but no external connection is active.</p></article></div></div>}
-
-function Header({eyebrow,title,copy,action}:{eyebrow:string;title:string;copy?:string;action?:React.ReactNode}){return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h2>{title}</h2>{copy&&<p className="muted">{copy}</p>}</div>{action}</div>}
-function Metric({label,value}:{label:string;value:string|number}){return <div className="metric"><span>{label}</span><strong>{value}</strong></div>}
-function Badge({text}:{text:string}){return <span className={`status-badge badge-${text.toLowerCase().replaceAll(' ','-')}`}>{text}</span>}
-function UpdateList({updates,users}:{updates:CampaignUpdate[];users:User[]}){return <div className="history-list">{updates.length?updates.map((u)=><article key={u.id}><strong>{u.title}</strong><span>{u.category} · {userName(users,u.authorUserId)}</span><p>{u.message}</p></article>):<p className="muted">No pinned updates.</p>}</div>}
-function Tabs({values,value,setValue}:{values:string[];value:string;setValue:(v:string)=>void}){return <div className="tabs">{values.map((v)=><button className={value===v?"active":""} key={v} onClick={()=>setValue(v)}>{v}</button>)}</div>}
-function Select({label,value,set,options}:{label:string;value:string;set:(v:string)=>void;options:string[][]}){return <label>{label}<select value={value} onChange={(e)=>set(e.target.value)}><option>All</option>{options.map(([id,name])=><option value={id} key={id}>{name}</option>)}</select></label>}

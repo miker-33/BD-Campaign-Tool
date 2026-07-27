@@ -1,7 +1,16 @@
 export type CampaignStatus = "Draft" | "Pending Approval" | "Approved" | "Active" | "Completed";
 export type ParticipationType = "Owner" | "Caller" | "Follow-up Assignee" | "Local Sales Representative" | "Product SME";
-export type CallResult = "Connected" | "Not connected" | "Voicemail" | "Skipped" | "Unavailable" | "Invalid number";
-export type CallStatus = "Not Started" | "Connected" | "Not Connected" | "Voicemail" | "Callback" | "Invalid";
+export type CallResult = "Connected" | "Not Connected" | "Voicemail" | "Invalid Number" | "No Action Required";
+export type CampaignOutcome =
+  | "Not Called"
+  | "Not Connected"
+  | "Voicemail"
+  | "Connected"
+  | "SQL · Bronze"
+  | "SQL · Silver"
+  | "SQL · Gold"
+  | "Invalid Number"
+  | "No Action Required";
 export type PhoneType = "Office" | "Direct" | "Mobile" | "Other";
 export type SqlRank = "Gold" | "Silver" | "Bronze";
 export type UserRole = "System Admin" | "User";
@@ -10,7 +19,6 @@ export type ContactSource = "Salesforce" | "Manually Added" | "CSV Import" | "Zo
 export type TaskStatus = "Open" | "In Progress" | "Completed" | "Cancelled";
 export type TaskPriority = "High" | "Medium" | "Low";
 export type TaskType = "Send product information" | "Send pricing" | "Prepare quote" | "Book meeting" | "Schedule site visit" | "Review technical requirements" | "Contact customer" | "Provide application recommendation" | "Follow up on trial" | "Verify Account information" | "Verify Contact information" | "Other";
-export type CallbackStatus = "Scheduled" | "Available to Call" | "Completed" | "Rescheduled" | "Cancelled";
 export type UpdateCategory = "General Update" | "Product Information" | "SME Answer" | "Calling Guidance" | "Pricing" | "Objection Handling" | "Question" | "Account Update";
 
 export type User = { id: string; name: string; email: string; role: UserRole };
@@ -53,14 +61,15 @@ export type Contact = {
   officePhone?: string; officeExtension?: string; directPhone?: string; mobilePhone?: string; otherPhone?: string;
   mailingStreet: string; mailingCity: string; mailingProvince: string; mailingPostalCode: string; mailingCountry: string;
   ownerId: string; leadSource: string; description: string; doNotCall: boolean; emailOptOut: boolean;
-  status: "New" | "Called" | "Connected" | "Voicemail" | "Skipped" | "Unavailable";
+  status: "New" | "Called" | "Connected" | "Voicemail";
   contactSource: ContactSource; createdBy: string; createdAt: string; updatedAt: string; lastVerifiedAt?: string;
   salesforceSyncStatus: SyncStatus; lastSalesforceSyncAt?: string; possibleDuplicateOfId?: string;
 };
 
 export type CallLog = {
   id: string; campaignId: string; accountId: string; contactId: string; userId: string;
-  phoneType: PhoneType; phoneNumber: string; result: CallResult; note: string; timestamp: string;
+  phoneType: PhoneType; phoneNumber: string; result: CallResult; note: string;
+  callbackRequired: boolean; timestamp: string;
 };
 
 export type FollowUpTask = {
@@ -71,13 +80,6 @@ export type FollowUpTask = {
   salesforceTaskId?: string; salesforceSyncStatus: SyncStatus; lastSalesforceSyncAt?: string;
 };
 
-export type ScheduledCallback = {
-  id: string; campaignId: string; accountId: string; contactId: string; assignedCallerId: string;
-  createdByUserId: string; callLogId?: string; callbackDate: string; callbackTime?: string;
-  phoneType: PhoneType; phoneNumber: string; reason: string; previousCallResult: CallResult;
-  previousCallNotes: string; status: CallbackStatus; createdAt: string; updatedAt: string; completedAt?: string;
-};
-
 export type SalesQualifiedLead = {
   id: string; campaignId: string; accountId: string; contactId: string; createdByUserId: string;
   assignedUserId: string; opportunityNeed?: string; relevantProduct?: string; currentSupplier?: string;
@@ -85,7 +87,7 @@ export type SalesQualifiedLead = {
 };
 
 export type CampaignContactState = {
-  id: string; campaignId: string; contactId: string; callStatus: CallStatus;
+  id: string; campaignId: string; contactId: string; campaignOutcome: CampaignOutcome;
   callbackRequired: boolean; updatedAt: string;
 };
 
@@ -102,14 +104,14 @@ export type CampaignUpdate = {
 };
 
 export type RecordAssignment = {
-  id: string; campaignId: string; recordType: "Account" | "Contact" | "SQL" | "Task" | "Scheduled Callback";
+  id: string; campaignId: string; recordType: "Account" | "Contact" | "SQL" | "Task";
   recordId: string; userId: string; assignedAt: string; assignedByUserId: string;
 };
 
 export type CampaignData = {
   users: User[]; campaigns: Campaign[]; participants: CampaignParticipant[]; accounts: Account[];
   contacts: Contact[]; callLogs: CallLog[]; followUpTasks: FollowUpTask[];
-  scheduledCallbacks: ScheduledCallback[]; salesQualifiedLeads: SalesQualifiedLead[];
+  salesQualifiedLeads: SalesQualifiedLead[];
   campaignUpdates: CampaignUpdate[]; assignments: RecordAssignment[];
   campaignContactStates: CampaignContactState[]; auditEvents: AuditEvent[];
 };

@@ -39,6 +39,7 @@ CREATE TABLE `call_activities` (
 	`phone_number` text NOT NULL,
 	`result` text NOT NULL,
 	`notes` text DEFAULT '' NOT NULL,
+	`callback_required` integer DEFAULT false NOT NULL,
 	`created_at` text NOT NULL
 );
 --> statement-breakpoint
@@ -57,7 +58,7 @@ CREATE TABLE `campaign_contacts` (
 	`campaign_id` text NOT NULL,
 	`contact_id` text NOT NULL,
 	`assigned_user_id` text,
-	`status` text DEFAULT 'New' NOT NULL,
+	`status` text DEFAULT 'Not Called' NOT NULL,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL
 );
@@ -169,27 +170,6 @@ CREATE TABLE `record_assignments` (
 	`user_id` text NOT NULL,
 	`assigned_by_user_id` text NOT NULL,
 	`assigned_at` text NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE `scheduled_callbacks` (
-	`id` text PRIMARY KEY NOT NULL,
-	`campaign_id` text NOT NULL,
-	`account_id` text NOT NULL,
-	`contact_id` text NOT NULL,
-	`assigned_caller_id` text NOT NULL,
-	`created_by_user_id` text NOT NULL,
-	`call_activity_id` text,
-	`callback_date` text NOT NULL,
-	`callback_time` text,
-	`phone_type` text NOT NULL,
-	`phone_number` text NOT NULL,
-	`reason` text NOT NULL,
-	`previous_call_result` text NOT NULL,
-	`previous_call_notes` text DEFAULT '' NOT NULL,
-	`status` text DEFAULT 'Scheduled' NOT NULL,
-	`completed_at` text,
-	`created_at` text NOT NULL,
-	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `sqls` (

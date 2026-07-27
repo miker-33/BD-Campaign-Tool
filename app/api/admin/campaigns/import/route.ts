@@ -242,7 +242,7 @@ async function importChunk(d1: D1Database, payload: CampaignImportChunkPayload, 
         ));
       }
       statements.push(d1.prepare("INSERT OR IGNORE INTO campaign_contacts (id,campaign_id,contact_id,status,callback_required,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-        .bind(stableId("campaign-contact", `${importRecord.campaign_id}|${contactId}`), importRecord.campaign_id, contactId, "Not Started", 0, now, now));
+        .bind(stableId("campaign-contact", `${importRecord.campaign_id}|${contactId}`), importRecord.campaign_id, contactId, "Not Called", 0, now, now));
     }
     statements.push(importRowStatement(d1, rowId, payload.importId, row, account.id, contactId, sourceData,
       "Imported", null, account.existing, duplicateContact, now, combinedContactKey));

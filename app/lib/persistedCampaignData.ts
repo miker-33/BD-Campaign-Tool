@@ -99,7 +99,7 @@ export async function withPersistedCampaigns(base: CampaignData): Promise<Campai
     const contacts = contactRows.map(mapContact);
     const campaignContactStates = contactMembershipResult.results.filter((row) => persistedIds.has(row.campaign_id)).map((row): CampaignContactState => ({
       id: `persisted-${row.campaign_id}-${row.contact_id}`, campaignId: row.campaign_id, contactId: row.contact_id!,
-      callStatus: (row.status || "Not Started") as CampaignContactState["callStatus"],
+      campaignOutcome: (row.status || "Not Called") as CampaignContactState["campaignOutcome"],
       callbackRequired: Boolean(row.callback_required), updatedAt: row.updated_at || new Date(0).toISOString(),
     }));
     return {
